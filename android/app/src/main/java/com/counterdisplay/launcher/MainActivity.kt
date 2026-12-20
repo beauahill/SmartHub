@@ -405,6 +405,7 @@ class MainActivity : Activity() {
             VoiceSatellite.Event.Started -> showMicState(true)
             VoiceSatellite.Event.Stopped -> { showMicState(false); caption.visibility = View.GONE }
             VoiceSatellite.Event.WakeWord -> { Kiosk.screenOn(this); showCaption("Listening…", 15_000) }
+            VoiceSatellite.Event.Quiet -> caption.visibility = View.GONE
             is VoiceSatellite.Event.Heard -> showCaption("“${ev.text}”", 15_000)
             is VoiceSatellite.Event.Reply -> showCaption(ev.text.ifBlank { "Done" })
             is VoiceSatellite.Event.Error -> if (caption.visibility == View.VISIBLE) showCaption("Voice: ${ev.message}")

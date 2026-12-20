@@ -155,6 +155,14 @@ class Config(context: Context) {
         get() = prefs.getBoolean(KEY_VOICE, false)
         set(v) = prefs.edit().putBoolean(KEY_VOICE, v).apply()
 
+    /**
+     * When the voice answer is a question, listen for the reply straight away, without the wake word.
+     * See [VoiceSatellite].
+     */
+    var voiceFollowUp: Boolean
+        get() = prefs.getBoolean(KEY_VOICE_FOLLOW_UP, true)
+        set(v) = prefs.edit().putBoolean(KEY_VOICE_FOLLOW_UP, v).apply()
+
     /** Long-lived Home Assistant access token, used for the voice websocket and wallpaper downloads. */
     var haToken: String
         get() = prefs.getString(KEY_HA_TOKEN, "")!!
@@ -216,6 +224,7 @@ class Config(context: Context) {
         put("cameraRotation", cameraRotation)
         put("tiles", JSONArray(tilesJson))
         put("voiceEnabled", voiceEnabled)
+        put("voiceFollowUp", voiceFollowUp)
         put("voicePipeline", voicePipeline)
         put("haTokenSet", haToken.isNotEmpty())
         put("ambientIntervalMin", ambientIntervalMin)
@@ -250,6 +259,7 @@ class Config(context: Context) {
         if (o.has("tiles")) tilesJson = o.getJSONArray("tiles").toString(2)
         if (o.has("pin")) pin = o.getString("pin")
         if (o.has("voiceEnabled")) voiceEnabled = o.getBoolean("voiceEnabled")
+        if (o.has("voiceFollowUp")) voiceFollowUp = o.getBoolean("voiceFollowUp")
         if (o.has("voicePipeline")) voicePipeline = o.getString("voicePipeline")
         if (o.has("haToken")) haToken = o.getString("haToken")
         if (o.has("ambientIntervalMin")) ambientIntervalMin = o.getInt("ambientIntervalMin")
@@ -294,6 +304,7 @@ class Config(context: Context) {
         private const val KEY_CAM_QUALITY = "camera_quality"
         private const val KEY_CAM_ROTATION = "camera_rotation"
         private const val KEY_VOICE = "voice_enabled"
+        private const val KEY_VOICE_FOLLOW_UP = "voice_follow_up"
         private const val KEY_HA_TOKEN = "ha_token"
         private const val KEY_VOICE_PIPELINE = "voice_pipeline"
         private const val KEY_AMBIENT_MIN = "ambient_interval_min"

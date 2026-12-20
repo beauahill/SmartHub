@@ -76,6 +76,12 @@ class SettingsActivity : Activity() {
             setTextColor(Color.WHITE)
         }
         col.addView(voice)
+        val followUp = CheckBox(this).apply {
+            text = "When the voice answer is a question, listen for the reply without the wake word"
+            isChecked = cfg.voiceFollowUp
+            setTextColor(Color.WHITE)
+        }
+        col.addView(followUp)
         val haToken = field(col, "Home Assistant long-lived access token (for voice; a non-admin user's token is enough)", cfg.haToken, mono = true)
         val pipeline = field(col, "Assist pipeline id (blank = Home Assistant's preferred pipeline)", cfg.voicePipeline, mono = true)
         val ambientMin = field(col, "Sleep screen: minutes between wallpaper changes", cfg.ambientIntervalMin.toString(), number = true)
@@ -110,6 +116,7 @@ class SettingsActivity : Activity() {
                     CameraStreamer.stop()             // Home Assistant turns it back on with the new camera
                 }
                 cfg.voiceEnabled = voice.isChecked
+                cfg.voiceFollowUp = followUp.isChecked
                 cfg.haToken = haToken.text.toString()
                 cfg.voicePipeline = pipeline.text.toString()
                 cfg.ambientIntervalMin = ambientMin.text.toString().toIntOrNull() ?: 10

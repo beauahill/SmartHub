@@ -775,6 +775,37 @@ screen off, the microphone is closed. `POST /voice/off` pauses it from an automa
 party, say) and `/voice/on` resumes. The wake word can be changed with
 `setup_voice.py --wake-word hey_jarvis` (`okay_nabu`, `hey_jarvis`, `alexa`, `hey_mycroft`, `hey_rhasspy`).
 
+**Your own wake word ("Okay Counter").** openWakeWord only ships the five above; any other phrase
+is a model you train once. It takes about an hour in Google Colab, in the browser, with nothing to
+install:
+
+1. Open the training notebook linked from
+   [Home Assistant's wake word guide](https://www.home-assistant.io/voice_control/create_wake_word/),
+   type `okay counter` as the target word and press play to hear it. If it doesn't sound the way
+   you say it, respell it until it does.
+2. Choose Runtime > Run all and leave the tab open. It downloads a `.tflite` and an `.onnx` file;
+   only the `.tflite` is used.
+3. Copy the `.tflite` to `/share/openwakeword` on the Home Assistant machine (create the folder).
+   With the Terminal & SSH add-on that is `scp okay_counter.tflite root@<ha_ip>:/share/openwakeword/`;
+   the Samba add-on's `share` folder works too.
+4. Run `python3 homeassistant/scripts/setup_voice.py --wake-word "okay counter"`. It reloads the
+   openWakeWord integration so the new model is listed, finds it by phrase or file name and puts
+   it on the preferred pipeline. Nothing changes on the tablet.
+
+A trained model is tuned on synthetic voices, so try it from across the kitchen with music on. If
+it misses you or fires on the TV, adjust the notebook's settings (section 3) and train again, or
+change the add-on's `threshold` and `trigger_level`. `--wake-word okay_nabu` goes back.
+
+**Follow-ups.** Since Counter Home 1.10.0 a request is part of a conversation. When the answer is a
+question ("Which lights, the kitchen or the porch?"), the hub chimes and listens for the reply
+straight away, with no second wake word; if nobody answers it goes back to waiting for the wake
+word. At most three questions in a row are answered this way, so a television can't keep a
+conversation going by itself. A request made within about five minutes of the last one continues
+the same conversation, so "and the porch light too" works. Home Assistant decides when an answer is
+a question; the built-in sentences rarely ask one, so this mostly shows with Claude as the brain.
+Turn the listening off with "listen for the reply" in Counter Home settings or
+`{"voiceFollowUp": false}`.
+
 **Claude as the brain.** Out of the box Assist only understands its fixed sentences. Add the
 Anthropic integration (Settings > Devices & services > Add integration > Anthropic, with an API
 key from console.anthropic.com; tick "Control Home Assistant" and pick a fast model such as
@@ -969,7 +1000,7 @@ Every call needs `Authorization: Bearer <token>` or `?token=<token>`. Port 2323.
 | `POST /camera/off` | Camera off |
 | `GET /camera.jpg` | Latest frame as JPEG. 503 while the camera is off |
 | `GET /camera.mjpeg` | MJPEG stream, up to 3 at once. It ends when the camera turns off |
-| `GET /config`, `POST /config` | Read or change settings as JSON: haUrl, haCertName, tiles, dockSide, kioskLock, maxVolume, edgeVolume, cameraFacing, cameraWidth, cameraFps, cameraQuality, cameraRotation, pauseMediaOnHome, keepPlayingApps, keepAliveApps, pin, port, voiceEnabled, voicePipeline, haToken (write-only), ambientIntervalMin, wallpaperUrls |
+| `GET /config`, `POST /config` | Read or change settings as JSON: haUrl, haCertName, tiles, dockSide, kioskLock, maxVolume, edgeVolume, cameraFacing, cameraWidth, cameraFps, cameraQuality, cameraRotation, pauseMediaOnHome, keepPlayingApps, keepAliveApps, pin, port, voiceEnabled, voiceFollowUp, voicePipeline, haToken (write-only), ambientIntervalMin, wallpaperUrls |
 
 `volume` and `maxVolume` are percentages of the tablet's media volume range.
 
