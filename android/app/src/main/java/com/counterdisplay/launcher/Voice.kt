@@ -31,13 +31,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Hands-free voice: the tablet as an Assist satellite.
  *
  * While running, the microphone is streamed over Home Assistant's websocket into an Assist pipeline
- * that starts at the wake-word stage. Home Assistant does everything else: it listens for "OK Nabu"
- * (the openWakeWord add-on), turns the speech into text, runs the request and answers with
- * speech, which this plays through the tablet speaker. One pipeline run handles one request, so the
- * loop simply starts another run when one ends.
+ * that starts at the wake-word stage. Home Assistant does everything else: it listens for the wake
+ * word ("Hey Jarvis", with the openWakeWord add-on), turns the speech into text, runs the request
+ * and answers with speech, which this plays through the tablet speaker. One pipeline run handles
+ * one request, so the loop simply starts another run when one ends.
  *
  * Runs are tied into conversations. When the answer is a question ("Which lights?"), the next run
- * skips the wake word and listens straight away, so the reply needs no second "OK Nabu". And a
+ * skips the wake word and listens straight away, so the reply needs no second "Hey Jarvis". And a
  * request made within a few minutes of the last one continues the same conversation, so the agent
  * remembers what was just said ("and the porch light too").
  *

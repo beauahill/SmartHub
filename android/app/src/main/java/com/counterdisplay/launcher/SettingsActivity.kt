@@ -88,6 +88,8 @@ class SettingsActivity : Activity() {
             setTextColor(Color.WHITE)
         }
         col.addView(conversation)
+        val timerVol = field(col, "Kitchen timers: volume while one rings, in percent, if it was lower (0 = leave the volume alone)",
+            cfg.timerVolume.toString(), number = true)
         val haToken = field(col, "Home Assistant long-lived access token (for voice; a non-admin user's token is enough)", cfg.haToken, mono = true)
         val pipeline = field(col, "Assist pipeline id (blank = Home Assistant's preferred pipeline)", cfg.voicePipeline, mono = true)
         val ambientMin = field(col, "Sleep screen: minutes between wallpaper changes", cfg.ambientIntervalMin.toString(), number = true)
@@ -124,6 +126,7 @@ class SettingsActivity : Activity() {
                 cfg.voiceEnabled = voice.isChecked
                 cfg.voiceFollowUp = followUp.isChecked
                 cfg.conversationScreen = conversation.isChecked
+                cfg.timerVolume = timerVol.text.toString().toIntOrNull() ?: 50
                 cfg.haToken = haToken.text.toString()
                 cfg.voicePipeline = pipeline.text.toString()
                 cfg.ambientIntervalMin = ambientMin.text.toString().toIntOrNull() ?: 10

@@ -171,6 +171,14 @@ class Config(context: Context) {
         get() = prefs.getBoolean(KEY_CONVERSATION, true)
         set(v) = prefs.edit().putBoolean(KEY_CONVERSATION, v).apply()
 
+    /**
+     * While a kitchen timer rings, the media volume is raised to at least this percent (never above
+     * the cap) and put back after. 0 leaves the volume alone. See [Timers].
+     */
+    var timerVolume: Int
+        get() = prefs.getInt(KEY_TIMER_VOLUME, 50)
+        set(v) = prefs.edit().putInt(KEY_TIMER_VOLUME, v.coerceIn(0, 100)).apply()
+
     /** Long-lived Home Assistant access token, used for the voice websocket and wallpaper downloads. */
     var haToken: String
         get() = prefs.getString(KEY_HA_TOKEN, "")!!
@@ -234,6 +242,7 @@ class Config(context: Context) {
         put("voiceEnabled", voiceEnabled)
         put("voiceFollowUp", voiceFollowUp)
         put("conversationScreen", conversationScreen)
+        put("timerVolume", timerVolume)
         put("voicePipeline", voicePipeline)
         put("haTokenSet", haToken.isNotEmpty())
         put("ambientIntervalMin", ambientIntervalMin)
@@ -270,6 +279,7 @@ class Config(context: Context) {
         if (o.has("voiceEnabled")) voiceEnabled = o.getBoolean("voiceEnabled")
         if (o.has("voiceFollowUp")) voiceFollowUp = o.getBoolean("voiceFollowUp")
         if (o.has("conversationScreen")) conversationScreen = o.getBoolean("conversationScreen")
+        if (o.has("timerVolume")) timerVolume = o.getInt("timerVolume")
         if (o.has("voicePipeline")) voicePipeline = o.getString("voicePipeline")
         if (o.has("haToken")) haToken = o.getString("haToken")
         if (o.has("ambientIntervalMin")) ambientIntervalMin = o.getInt("ambientIntervalMin")
@@ -316,6 +326,7 @@ class Config(context: Context) {
         private const val KEY_VOICE = "voice_enabled"
         private const val KEY_VOICE_FOLLOW_UP = "voice_follow_up"
         private const val KEY_CONVERSATION = "conversation_screen"
+        private const val KEY_TIMER_VOLUME = "timer_volume"
         private const val KEY_HA_TOKEN = "ha_token"
         private const val KEY_VOICE_PIPELINE = "voice_pipeline"
         private const val KEY_AMBIENT_MIN = "ambient_interval_min"

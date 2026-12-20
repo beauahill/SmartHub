@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     private lateinit var ambient: AmbientView
     private lateinit var stage: FrameLayout          // the dashboard, with the conversation page over it
     private lateinit var conversation: ConversationView
+    private lateinit var timers: TimerLayer
     private lateinit var offline: TextView
     private lateinit var caption: TextView
     private var camIndicator: TextView? = null
@@ -87,6 +88,7 @@ class MainActivity : Activity() {
         buildUi()
         loadDashboard()
         Bus.listener = ::onCommand
+        Timers.attach(this)
         CameraStreamer.onStateChanged = { on -> Bus.post(Command.CameraState(on)) }
         ControlService.start(this)
     }
@@ -107,6 +109,7 @@ class MainActivity : Activity() {
         ControlService.refreshForeground(this)
         showCameraState(CameraStreamer.running)
         showMicState(VoiceSatellite.running)
+        timers.sync()
         // Settings may have changed while we were away.
         if (cfg.haUrl != loadedUrl) loadDashboard()
     }
@@ -186,6 +189,11 @@ class MainActivity : Activity() {
 
         ambient = AmbientView(this, cfg).apply { setOnClickListener { setAmbient(false) } }
         root.addView(ambient, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        // Kitchen timers: pills at the top while they run, a page of their own when one is done.
+        // Over the sleep screen too, so a glance from across the room is enough.
+        timers = TimerLayer(this)
+        root.addView(timers, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         // Voice caption: what was heard and what Assist answered, over everything else for a few seconds.
         caption = TextView(this).apply {
@@ -468,6 +476,9 @@ class MainActivity : Activity() {
             is Command.Navigate -> { setAmbient(false); conversation.close(); bringToFrontQuietly(); web.loadUrl(cmd.url) }
             is Command.ShowText -> showOnConversation(cmd.title, cmd.text)
             Command.CloseConversation -> conversation.close()
+            // A timer that ends has to be seen: the panel is on (Timers saw to that) and the launcher
+            // comes forward, without counting as going home, so music plays on under the ringing.
+            is Command.Timers -> { timers.sync(); if (cmd.rang) bringToFrontQuietly() }
             Command.Assist -> openAssist()
             is Command.CameraState -> showCameraState(cmd.on)
             is Command.AmbientInfo -> ambient.setInfo(cmd.line)

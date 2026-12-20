@@ -183,6 +183,8 @@ sealed class Command {
     /** Text for the conversation page: a recipe, steps, a list. */
     data class ShowText(val title: String, val text: String) : Command()
     object CloseConversation : Command()
+    /** The kitchen timers changed; [rang] when one has just ended. See [Timers]. */
+    data class Timers(val rang: Boolean) : Command()
     object ConfigChanged : Command()
     /** The line under the clock on the sleep screen (outdoor temperature and conditions). */
     data class AmbientInfo(val line: String) : Command()
