@@ -90,9 +90,18 @@ automation:
         entity_id: binary_sensor.counter_presence_presence
         to: "on"
     actions:
-      - action: rest_command.counter_display
-        data:
-          path: screen/on
+      # Nothing to wake while the panel is on with Spotify or YouTube TV in front. Counter Home before
+      # 1.10.0 answered screen/on by bringing the dashboard forward, over the app someone had just
+      # stepped away from; 1.10.0 leaves the app where it is either way.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ not (is_state('binary_sensor.counter_display_screen', 'on')
+                      and is_state('binary_sensor.counter_display_launcher_in_front', 'off')) }}
+        then:
+          - action: rest_command.counter_display
+            data:
+              path: screen/on
       - action: rest_command.counter_display
         data:
           # Dim at night, auto brightness during the day.
@@ -143,6 +152,9 @@ automation:
         data:
           path: screen/off
 
+  # `home` pauses video (YouTube TV, IPTV) and leaves the music apps in Counter Home's keepPlayingApps
+  # playing: the radar only sees the counter, and music is often for the next room. To stop the music
+  # as well, put a `media/pause` call in front of it.
   - id: counter_display_return_home
     alias: Counter display, back to the dashboard after 30 minutes alone
     triggers:

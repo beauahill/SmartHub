@@ -459,6 +459,7 @@ class ControlService : Service() {
             .put("maxVolume", cfg.maxVolume)
             .put("edgeVolume", cfg.edgeVolume && VolumeOverlay.allowed(this))
             .put("pauseMediaOnHome", cfg.pauseMediaOnHome)
+            .put("keepPlayingApps", JSONArray(cfg.keepPlayingApps))
             .put("media", Media.statusJson(this))
             .put("keepAlive", KeepAlive.statusJson())
             .put("cameraAllowed", cfg.cameraAllowed)
@@ -580,4 +581,4 @@ class ControlService : Service() {
 }
 
 /** Avoids enabling buildConfig generation just for one string. */
-object BuildConfigShim { const val VERSION = "1.9.4" }
+object BuildConfigShim { const val VERSION = "1.10.0" }

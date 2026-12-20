@@ -47,6 +47,8 @@ object State {
      * second launcher instance in its home task, and that one must still know an app was open.
      */
     @Volatile var awayInApp = false
+    /** The app the launcher last handed the screen to (a package name), or null for Assist. */
+    @Volatile var lastApp: String? = null
     /** Set when Home Assistant brings the launcher up without anyone going home (wake, sleep screen, a URL). */
     @Volatile var quietReturn = false
 }
@@ -92,8 +94,8 @@ class MainActivity : Activity() {
         hideSystemBars()
         Kiosk.applyPolicies(this, cfg) // picks up apps installed since the last launch
         if (!State.kioskPaused) Kiosk.enterLock(this, cfg)
-        // Back from Spotify or YouTube TV: the music stops with it. Not when Home Assistant only woke
-        // the panel or put up the sleep screen over the app, and not when the screen just came back on.
+        // Back from YouTube TV: it stops. Music apps (keepPlayingApps) play on. Nothing is paused when
+        // Home Assistant only put up the sleep screen over the app, or when the screen just came back on.
         if (State.awayInApp && !State.quietReturn && !State.ambient) Media.pauseForHome(this, cfg, "back on the dashboard")
         State.awayInApp = false
         State.quietReturn = false
@@ -343,12 +345,14 @@ class MainActivity : Activity() {
         setAmbient(false)
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         State.awayInApp = true
+        State.lastApp = pkg
     }
 
     private fun openAssist() {
         try {
             startActivity(Intent(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             State.awayInApp = true
+            State.lastApp = null
         } catch (e: Exception) {
             openPackage(Config.HA_COMPANION, "Home Assistant")
         }
@@ -411,7 +415,9 @@ class MainActivity : Activity() {
         when (cmd) {
             is Command.Home -> goHome(cmd.pauseMedia)
             Command.Reload -> web.reload()
-            Command.WakeUp -> { bringToFrontQuietly(); hideSystemBars() }
+            // Waking the panel leaves an open app where it is: someone who steps away from Spotify
+            // and comes back finds Spotify, not the dashboard.
+            Command.WakeUp -> { if (!State.awayInApp) bringToFrontQuietly(); hideSystemBars() }
             is Command.Ambient -> { if (cmd.on) bringToFrontQuietly(); setAmbient(cmd.on) }
             is Command.Launch -> launch(cmd.app)
             is Command.Navigate -> { setAmbient(false); bringToFrontQuietly(); web.loadUrl(cmd.url) }

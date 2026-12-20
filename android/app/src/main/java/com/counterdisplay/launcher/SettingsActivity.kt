@@ -56,11 +56,13 @@ class SettingsActivity : Activity() {
         }
         col.addView(edgeVol)
         val pauseHome = CheckBox(this).apply {
-            text = "Pause music and video when going back to the dashboard (not for the sleep screen)"
+            text = "Pause what plays when going back to the dashboard, except the apps below (not for the sleep screen)"
             isChecked = cfg.pauseMediaOnHome
             setTextColor(Color.WHITE)
         }
         col.addView(pauseHome)
+        val keepPlaying = field(col, "Apps that keep playing at the dashboard (package names, comma separated)",
+            cfg.keepPlayingApps.joinToString(", "), mono = true)
         val camAllowed = CheckBox(this).apply {
             text = "Allow the camera (Home Assistant can turn it on; a red CAM dot shows while it runs)"
             isChecked = cfg.cameraAllowed
@@ -100,6 +102,7 @@ class SettingsActivity : Activity() {
                 cfg.maxVolume = maxVol.text.toString().toIntOrNull() ?: Config.DEFAULT_MAX_VOLUME
                 cfg.edgeVolume = edgeVol.isChecked
                 cfg.pauseMediaOnHome = pauseHome.isChecked
+                cfg.keepPlayingApps = keepPlaying.text.toString().split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
                 VolumeOverlay.sync(this)
                 cfg.cameraAllowed = camAllowed.isChecked
                 cfg.cameraFacing = camFacing.text.toString().trim().lowercase()

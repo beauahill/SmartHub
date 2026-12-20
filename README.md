@@ -723,10 +723,10 @@ replaced.
 
 | Time with nobody present | What happens |
 | --- | --- |
-| Someone arrives | Screen on. Brightness 25 from 22:00 to 06:00, auto otherwise |
+| Someone arrives | Screen on. Brightness 25 from 22:00 to 06:00, auto otherwise. An app that was left open (Spotify, YouTube TV) stays in front |
 | 2 minutes | Sleep screen (clock, date, outdoor temperature, rotating wallpaper), if the dashboard is in front |
 | 10 minutes, 23:00–06:00 only | Panel off; at 23:00 as well if it has been alone for 10 minutes. During the day the clock stays up |
-| 30 minutes | Back to the dashboard if another app was open, then the sleep screen (or panel off late at night) |
+| 30 minutes | Back to the dashboard if another app was open, then the sleep screen (or panel off late at night). Video pauses; music plays on (see "Music plays on at home") |
 
 All of these hang off `binary_sensor.counter_presence_presence`. If the radar stops reporting
 (the sensor sits at `unknown` or `unavailable`), none of them run, the panel stays on at full
@@ -782,6 +782,10 @@ Haiku), then run `setup_voice.py --conversation-agent conversation.claude_conver
 pipeline keeps trying the built-in sentences first, so "open the gate" is still instant and free,
 and hands anything else ("is anything unlocked?", "turn off everything but the kitchen") to Claude,
 which answers in plain speech. The wake word, speech-to-text and text-to-speech are unchanged.
+The entity id is under Developer tools > States (filter on `conversation.`); an integration that
+was removed and added again gets a suffix (`conversation.claude_conversation_2`). Any conversation
+agent works the same way: for Gemini, add the Google Gemini (Google Generative AI) integration with
+an API key from aistudio.google.com and pass its `conversation.*` entity instead.
 
 **Announcements.** `python3 homeassistant/scripts/setup_announcements.py` creates
 `script.counter_announce` (message, optional minimum volume, default 40%), which has the tablet
@@ -944,13 +948,13 @@ Every call needs `Authorization: Bearer <token>` or `?token=<token>`. Port 2323.
 
 | Call | Does |
 | --- | --- |
-| `GET /status` | JSON: screenOn, ambient, launcherInFront, deviceOwner, kioskPaused, battery, charging, batteryTempC, volume, maxVolume, edgeVolume (on and permitted), pauseMediaOnHome, media, keepAlive, cameraAllowed, camera, voice, inCall, ip |
-| `POST /screen/on`, `/screen/off`, `/screen/toggle` | Panel power. Turning it off answers 409 during a video call |
+| `GET /status` | JSON: screenOn, ambient, launcherInFront, deviceOwner, kioskPaused, battery, charging, batteryTempC, volume, maxVolume, edgeVolume (on and permitted), pauseMediaOnHome, keepPlayingApps, media, keepAlive, cameraAllowed, camera, voice, inCall, ip |
+| `POST /screen/on`, `/screen/off`, `/screen/toggle` | Panel power. Turning it on takes the sleep screen down and leaves an open app in front. Turning it off answers 409 during a video call |
 | `POST /ambient/on`, `/ambient/off` | Sleep screen (clock, date, wallpaper), tap to dismiss. `/ambient/on` answers 409 during a video call |
 | `POST /ambient/info?temperature=44&unit=°F&condition=Sunny` or `?line=...` | The line under the clock on the sleep screen |
 | `GET /wallpapers`, `PUT /wallpapers/<name>` (image body, ≤ 20 MB), `DELETE /wallpapers/<name>` | Pictures for the sleep screen |
 | `POST /voice/on`, `/voice/off` | Start or pause hands-free voice (needs it enabled in settings). `/status` reports `voice` |
-| `POST /home` | Back to the dashboard from any app. Pauses whatever plays, like the Home button (see "Music stops at home" below); `POST /home?media=keep` leaves it playing |
+| `POST /home` | Back to the dashboard from any app. Pauses video and leaves music playing, like the Home button (see "Music plays on at home" below); `POST /home?media=keep` pauses nothing |
 | `GET /media` | What plays: `playing`, `app` (package), `state` (playing, paused, stopped, buffering, none), `title`, `artist`. Also in `/status` as `media` |
 | `POST /media/play`, `/media/pause`, `/media/playpause`, `/media/next`, `/media/previous`, `/media/stop` | Controls whichever app plays (Spotify, MassDroid, YouTube TV), else the last one used. Pause and stop act on everything playing |
 | `POST /launch?app=Music` | Tile label or package name |
@@ -965,7 +969,7 @@ Every call needs `Authorization: Bearer <token>` or `?token=<token>`. Port 2323.
 | `POST /camera/off` | Camera off |
 | `GET /camera.jpg` | Latest frame as JPEG. 503 while the camera is off |
 | `GET /camera.mjpeg` | MJPEG stream, up to 3 at once. It ends when the camera turns off |
-| `GET /config`, `POST /config` | Read or change settings as JSON: haUrl, haCertName, tiles, dockSide, kioskLock, maxVolume, edgeVolume, cameraFacing, cameraWidth, cameraFps, cameraQuality, cameraRotation, pauseMediaOnHome, keepAliveApps, pin, port, voiceEnabled, voicePipeline, haToken (write-only), ambientIntervalMin, wallpaperUrls |
+| `GET /config`, `POST /config` | Read or change settings as JSON: haUrl, haCertName, tiles, dockSide, kioskLock, maxVolume, edgeVolume, cameraFacing, cameraWidth, cameraFps, cameraQuality, cameraRotation, pauseMediaOnHome, keepPlayingApps, keepAliveApps, pin, port, voiceEnabled, voicePipeline, haToken (write-only), ambientIntervalMin, wallpaperUrls |
 
 `volume` and `maxVolume` are percentages of the tablet's media volume range.
 
@@ -1022,12 +1026,25 @@ four places, all held under the cap:
   the dashboard).
 - `POST /volume`.
 
-**Music stops at home.** Going back to the dashboard pauses whatever plays: the Home button or
-back gesture out of Spotify or YouTube TV, a `home` dock tile, and `POST /home` (so the "nobody
-around for 30 minutes" automation stops forgotten music too). The sleep screen, waking the panel,
-`POST /navigate` and `POST /home?media=keep` leave it playing, as does music cast to the hub from a
-phone while the dashboard is up. Turn it off in Counter Home settings or with
-`{"pauseMediaOnHome": false}`.
+**Music plays on at home.** Going back to the dashboard (the Home button or back gesture out of an
+app, a `home` dock tile, `POST /home`) pauses video and leaves music alone. The apps in
+`keepPlayingApps` keep playing: Spotify, MassDroid and the Radio tile (`com.spotify.music`,
+`net.asksakis.massdroidv2`, `com.radiocom`) by default, so you can leave Spotify to check a sensor
+and the song carries on. Everything else (YouTube TV, YouTube, IPTV) pauses. Tap the app's tile to
+go back to where you were. To stop the music from the dashboard, swipe in from the right edge for
+the play/pause button, say "pause the hub", or call `POST /media/pause`. Change the list in Counter
+Home settings or with `{"keepPlayingApps": ["com.spotify.music"]}`; an empty list pauses everything,
+as before 1.10.0. `{"pauseMediaOnHome": false}` pauses nothing at all. The sleep screen, waking the
+panel, `POST /navigate` and `POST /home?media=keep` never pause anything, and neither does music
+cast to the hub from a phone while the dashboard is up. The "nobody around for 30 minutes"
+automation uses `/home`, so it stops a forgotten TV stream but not music; add a `media/pause` call
+in front of it if you want both stopped.
+
+**Walking away from an app.** The radar wakes the panel with `POST /screen/on`. Since 1.10.0 that
+leaves an open app in front. Before, it brought the dashboard forward, so stepping away from
+Spotify for a moment (or the radar losing you for a few seconds) ended with the dashboard over it.
+The wake automation in the package also skips `screen/on` while the panel is on with an app in
+front, which covers a tablet still on an older Counter Home.
 
 Counter Home reaches the apps through their media sessions, using the notification-listener access
 setup.sh already grants for incoming calls
