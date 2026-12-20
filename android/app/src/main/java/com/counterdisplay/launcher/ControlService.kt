@@ -55,6 +55,9 @@ import java.util.concurrent.atomic.AtomicInteger
  *   PUT  /wallpapers/<name>         -> add one (body is the image, up to 20 MB)
  *   DELETE /wallpapers/<name>
  *   POST /voice/on | /voice/off     -> start or stop hands-free voice (needs it enabled in settings)
+ *   POST /conversation/show?title=..&text=..  (or the text as the body) | /conversation/close
+ *   GET  /timers, POST /timer/start | add | pause | resume | cancel | stop | status | voice
+ *                                   -> kitchen timers (see [Timers])
  *
  * It also holds the media volume at or below the configured cap (see [Volume]), and runs the
  * hands-free voice loop while the screen is on (see [VoiceSatellite]), and keeps background players
@@ -108,7 +111,11 @@ class ControlService : Service() {
         if (Build.VERSION.SDK_INT >= 31) {
             getSystemService(android.media.AudioManager::class.java).addOnModeChangedListener(mainExecutor, modeListener)
         }
-        VoiceSatellite.onEvent = { ev -> Bus.post(Command.Voice(ev)) }
+        Timers.attach(this)
+        VoiceSatellite.onEvent = { ev ->
+            if (ev == VoiceSatellite.Event.WakeWord) Timers.hush()     // a ringing timer lets the request be heard
+            Bus.post(Command.Voice(ev))
+        }
         syncVoice()
     }
 
@@ -286,7 +293,7 @@ class ControlService : Service() {
             if (c < 0) return if (sb.isEmpty()) null else sb.toString()
             if (c == '\n'.code) return sb.toString().trimEnd('\r')
             sb.append(c.toChar())
-            if (sb.length > 16384) throw IllegalArgumentException("header line too long")
+            if (sb.length > 65536) throw IllegalArgumentException("header line too long")   // room for /conversation/show?text=
         }
     }
 
@@ -294,6 +301,7 @@ class ControlService : Service() {
         val ok = JSONObject().put("ok", true)
         val p = path.trimEnd('/').ifEmpty { "/" }
         if (p.startsWith("/wallpapers/")) return wallpaper(method, p.removePrefix("/wallpapers/"), body)
+        if (p.startsWith("/timer/")) return timer(p.removePrefix("/timer/"), q, body)
         when (p) {
             "/", "/status" -> return 200 to status()
             "/screen/on" -> { Kiosk.screenOn(this); Bus.post(Command.WakeUp); Bus.post(Command.Ambient(false)); syncVoice() }
@@ -365,6 +373,16 @@ class ControlService : Service() {
                 val floor = q["volume"]?.toIntOrNull()?.coerceIn(0, 100)
                 mainHandler.post { Announcer.say(this, cfg, text.take(1000), floor) }
             }
+            // Text to read rather than hear. The assistant's "show this on the counter" tool lands here.
+            "/conversation/show" -> {
+                val text = q["text"]?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: body.toString(Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
+                    ?: return 400 to err("missing text")
+                Kiosk.screenOn(this)
+                Bus.post(Command.ShowText(q["title"]?.trim().orEmpty().take(200), text.take(MAX_SHOWN_TEXT)))
+            }
+            "/conversation/close" -> Bus.post(Command.CloseConversation)
+            "/timers" -> return 200 to JSONObject().put("ok", true).put("timers", Timers.json())
             "/camera/on" -> {
                 if (!cfg.cameraAllowed) return 403 to err("camera is turned off in Counter Home settings")
                 if (!cameraForeground) goForeground(withDevices = true)
@@ -410,6 +428,29 @@ class ControlService : Service() {
         return 200 to ok
     }
 
+    /**
+     * Kitchen timers. The answer is always 200 with "say", a sentence for whoever asked ("Pasta timer
+     * set for 10 minutes.", "There is no egg timer."), because that sentence is what gets spoken;
+     * "ok" tells whether it was done.
+     */
+    private fun timer(what: String, q: Map<String, String>, body: ByteArray): Pair<Int, JSONObject> {
+        val name = q["name"]?.trim().orEmpty().take(40)
+        val seconds = (q["seconds"]?.toDoubleOrNull() ?: 0.0) + (q["minutes"]?.toDoubleOrNull() ?: 0.0) * 60 +
+            (q["hours"]?.toDoubleOrNull() ?: 0.0) * 3600
+        val reply = when (what) {
+            "start" -> Timers.start(Math.round(seconds), name)
+            "add" -> Timers.add(Math.round(seconds), name)
+            "pause" -> Timers.pause(name)
+            "resume" -> Timers.resume(name)
+            "cancel" -> if (q["all"] in setOf("1", "true", "yes") || name.equals("all", true)) Timers.cancelAll() else Timers.cancel(name)
+            "stop" -> Timers.dismiss()
+            "status" -> Timers.status(name)
+            "voice" -> Timers.hear(q["text"] ?: body.toString(Charsets.UTF_8))
+            else -> return 404 to err("unknown path /timer/$what")
+        }
+        return 200 to JSONObject().put("ok", reply.ok).put("say", reply.say).put("timers", Timers.json())
+    }
+
     /** PUT adds (or replaces) a picture, DELETE removes one. Names are plain file names. */
     private fun wallpaper(method: String, rawName: String, body: ByteArray): Pair<Int, JSONObject> {
         val name = URLDecoder.decode(rawName, "UTF-8")
@@ -450,6 +491,9 @@ class ControlService : Service() {
             .put("screenOn", Kiosk.isScreenOn(this))
             .put("ambient", State.ambient)
             .put("ambientInfo", State.ambientInfo)
+            .put("conversation", State.conversation)
+            .put("timers", Timers.json())
+            .put("timerRinging", Timers.ringing)
             .put("launcherInFront", State.foreground)
             .put("deviceOwner", Kiosk.isOwner(this))
             .put("kioskPaused", State.kioskPaused)
@@ -459,6 +503,7 @@ class ControlService : Service() {
             .put("maxVolume", cfg.maxVolume)
             .put("edgeVolume", cfg.edgeVolume && VolumeOverlay.allowed(this))
             .put("pauseMediaOnHome", cfg.pauseMediaOnHome)
+            .put("keepPlayingApps", JSONArray(cfg.keepPlayingApps))
             .put("media", Media.statusJson(this))
             .put("keepAlive", KeepAlive.statusJson())
             .put("cameraAllowed", cfg.cameraAllowed)
@@ -545,6 +590,7 @@ class ControlService : Service() {
         const val ACTION_SYNC_VOICE = "sync_voice"
         private const val MAX_STREAMS = 3
         private const val MAX_UPLOAD = 20L shl 20
+        private const val MAX_SHOWN_TEXT = 20_000          // characters on the conversation page
         private const val BOUNDARY = "counterframe"
         @Volatile private var cameraForeground = false
         @Volatile private var micForeground = false
@@ -580,4 +626,4 @@ class ControlService : Service() {
 }
 
 /** Avoids enabling buildConfig generation just for one string. */
-object BuildConfigShim { const val VERSION = "1.9.4" }
+object BuildConfigShim { const val VERSION = "1.11.0" }

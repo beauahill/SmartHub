@@ -118,11 +118,20 @@ class Config(context: Context) {
 
     /**
      * Going back to the dashboard (Home tile, POST /home, coming back from an app) pauses whatever
-     * plays. The sleep screen and waking the panel never do. See [Media.pauseForHome].
+     * plays, except [keepPlayingApps]. The sleep screen and waking the panel never do. See
+     * [Media.pauseForHome].
      */
     var pauseMediaOnHome: Boolean
         get() = prefs.getBoolean(KEY_PAUSE_ON_HOME, true)
         set(v) = prefs.edit().putBoolean(KEY_PAUSE_ON_HOME, v).apply()
+
+    /**
+     * Music apps that play on when the dashboard comes back, so a sensor can be checked without
+     * stopping the song. Video apps are left off the list and still pause.
+     */
+    var keepPlayingApps: List<String>
+        get() = prefs.getString(KEY_KEEP_PLAYING, DEFAULT_KEEP_PLAYING)!!.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        set(v) = prefs.edit().putString(KEY_KEEP_PLAYING, v.joinToString(",")).apply()
 
     /**
      * Background players kept out of Android's cached-app freezer, so they can start playing while
@@ -145,6 +154,30 @@ class Config(context: Context) {
     var voiceEnabled: Boolean
         get() = prefs.getBoolean(KEY_VOICE, false)
         set(v) = prefs.edit().putBoolean(KEY_VOICE, v).apply()
+
+    /**
+     * When the voice answer is a question, listen for the reply straight away, without the wake word.
+     * See [VoiceSatellite].
+     */
+    var voiceFollowUp: Boolean
+        get() = prefs.getBoolean(KEY_VOICE_FOLLOW_UP, true)
+        set(v) = prefs.edit().putBoolean(KEY_VOICE_FOLLOW_UP, v).apply()
+
+    /**
+     * Voice requests open the conversation page over the dashboard. Off, they show as a caption at
+     * the bottom of the screen. See [ConversationView].
+     */
+    var conversationScreen: Boolean
+        get() = prefs.getBoolean(KEY_CONVERSATION, true)
+        set(v) = prefs.edit().putBoolean(KEY_CONVERSATION, v).apply()
+
+    /**
+     * While a kitchen timer rings, the media volume is raised to at least this percent (never above
+     * the cap) and put back after. 0 leaves the volume alone. See [Timers].
+     */
+    var timerVolume: Int
+        get() = prefs.getInt(KEY_TIMER_VOLUME, 50)
+        set(v) = prefs.edit().putInt(KEY_TIMER_VOLUME, v.coerceIn(0, 100)).apply()
 
     /** Long-lived Home Assistant access token, used for the voice websocket and wallpaper downloads. */
     var haToken: String
@@ -197,6 +230,7 @@ class Config(context: Context) {
         put("maxVolume", maxVolume)
         put("edgeVolume", edgeVolume)
         put("pauseMediaOnHome", pauseMediaOnHome)
+        put("keepPlayingApps", JSONArray(keepPlayingApps))
         put("keepAliveApps", JSONArray(keepAliveApps))
         put("cameraAllowed", cameraAllowed)
         put("cameraFacing", cameraFacing)
@@ -206,6 +240,9 @@ class Config(context: Context) {
         put("cameraRotation", cameraRotation)
         put("tiles", JSONArray(tilesJson))
         put("voiceEnabled", voiceEnabled)
+        put("voiceFollowUp", voiceFollowUp)
+        put("conversationScreen", conversationScreen)
+        put("timerVolume", timerVolume)
         put("voicePipeline", voicePipeline)
         put("haTokenSet", haToken.isNotEmpty())
         put("ambientIntervalMin", ambientIntervalMin)
@@ -223,6 +260,10 @@ class Config(context: Context) {
         if (o.has("maxVolume")) maxVolume = o.getInt("maxVolume")
         if (o.has("edgeVolume")) edgeVolume = o.getBoolean("edgeVolume")
         if (o.has("pauseMediaOnHome")) pauseMediaOnHome = o.getBoolean("pauseMediaOnHome")
+        if (o.has("keepPlayingApps")) {
+            val a = o.getJSONArray("keepPlayingApps")
+            keepPlayingApps = (0 until a.length()).map { a.getString(it) }
+        }
         if (o.has("keepAliveApps")) {
             val a = o.getJSONArray("keepAliveApps")
             keepAliveApps = (0 until a.length()).map { a.getString(it) }
@@ -236,6 +277,9 @@ class Config(context: Context) {
         if (o.has("tiles")) tilesJson = o.getJSONArray("tiles").toString(2)
         if (o.has("pin")) pin = o.getString("pin")
         if (o.has("voiceEnabled")) voiceEnabled = o.getBoolean("voiceEnabled")
+        if (o.has("voiceFollowUp")) voiceFollowUp = o.getBoolean("voiceFollowUp")
+        if (o.has("conversationScreen")) conversationScreen = o.getBoolean("conversationScreen")
+        if (o.has("timerVolume")) timerVolume = o.getInt("timerVolume")
         if (o.has("voicePipeline")) voicePipeline = o.getString("voicePipeline")
         if (o.has("haToken")) haToken = o.getString("haToken")
         if (o.has("ambientIntervalMin")) ambientIntervalMin = o.getInt("ambientIntervalMin")
@@ -268,6 +312,9 @@ class Config(context: Context) {
         private const val KEY_MAX_VOLUME = "max_volume"
         private const val KEY_EDGE_VOLUME = "edge_volume"
         private const val KEY_PAUSE_ON_HOME = "pause_media_on_home"
+        private const val KEY_KEEP_PLAYING = "keep_playing_apps"
+        /** Spotify, MassDroid (Spotify Connect and AirPlay casts) and the Radio tile (Audacy). */
+        const val DEFAULT_KEEP_PLAYING = "com.spotify.music,net.asksakis.massdroidv2,com.radiocom"
         private const val KEY_KEEP_ALIVE = "keep_alive_apps"
         const val DEFAULT_KEEP_ALIVE = "net.asksakis.massdroidv2"
         private const val KEY_CAM_ALLOWED = "camera_allowed"
@@ -277,6 +324,9 @@ class Config(context: Context) {
         private const val KEY_CAM_QUALITY = "camera_quality"
         private const val KEY_CAM_ROTATION = "camera_rotation"
         private const val KEY_VOICE = "voice_enabled"
+        private const val KEY_VOICE_FOLLOW_UP = "voice_follow_up"
+        private const val KEY_CONVERSATION = "conversation_screen"
+        private const val KEY_TIMER_VOLUME = "timer_volume"
         private const val KEY_HA_TOKEN = "ha_token"
         private const val KEY_VOICE_PIPELINE = "voice_pipeline"
         private const val KEY_AMBIENT_MIN = "ambient_interval_min"

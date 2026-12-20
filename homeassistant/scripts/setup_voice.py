@@ -1,15 +1,29 @@
 #!/usr/bin/env python3
 """Prepare Home Assistant for the counter display's hands-free voice. Safe to re-run.
 
-    python3 homeassistant/scripts/setup_voice.py [--wake-word okay_nabu]
+    python3 homeassistant/scripts/setup_voice.py [--wake-word hey_jarvis]
+    python3 homeassistant/scripts/setup_voice.py --wake-word "okay counter"    (your own model, see below)
 
 1. Installs and starts the openWakeWord add-on (Home Assistant OS / Supervised only) and adds its
    Wyoming integration, which gives wake_word.openwakeword.
-2. Puts that wake word on the preferred Assist pipeline (the tablet uses the preferred pipeline
-   unless Counter Home's "voicePipeline" setting names another).
+2. Puts the wake word ("Hey Jarvis" unless --wake-word names another) on the preferred Assist
+   pipeline (the tablet uses the preferred pipeline unless Counter Home's "voicePipeline" setting
+   names another).
 3. Creates one script per dock tile (Radio, Spotify, YouTube TV, IPTV, Counter dashboard) so
    "turn on <app>" opens it on the tablet, exposes them and the hub's Spotify player to Assist, and
    gives the gate, garage doors, locks and sensors short aliases so "open the gate" just works.
+4. Creates script.counter_show, the tool a conversation agent such as Claude uses to put a recipe,
+   a list or steps on the tablet's conversation page instead of reading them all out.
+5. Kitchen timers. Home Assistant only runs voice timers on satellites that register for them, which
+   the tablet's websocket connection cannot do, so they run on the tablet (Counter Home 1.11+).
+   An automation hands every sentence with "timer" in it to the tablet, which understands it and
+   answers; script.counter_timer is the same for Claude ("remind me in ten minutes").
+
+A wake word of your own ("okay counter") is an openWakeWord model you train once, about an hour in
+Google's Colab with nothing to install: https://www.home-assistant.io/voice_control/create_wake_word/
+Copy the .tflite file it gives you into /share/openwakeword on the Home Assistant machine (create
+the folder), then run this script with --wake-word and the phrase or the file's name. It reloads
+the openWakeWord integration so the new model shows up, and puts it on the pipeline.
 
 Needs `pip install websockets`; token and URL as in ha_api.py.
 """
@@ -19,6 +33,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -92,6 +107,129 @@ SCRIPTS = {
         "description": "Brings the counter display back to its dashboard. Say: turn on the counter dashboard.",
         "sequence": [{"action": "rest_command.counter_display", "data": {"path": "home"}}],
         "mode": "single",
+    },
+}
+
+# Tools for a conversation agent (Claude). The agent reads the description and the fields, and calls
+# the script when it fits; nobody says these by name, so they get no spoken aliases.
+AGENT_SCRIPTS = {
+    "counter_show": {
+        "alias": "Show on the counter display",
+        "icon": "mdi:text-box-outline",
+        "description": (
+            "Shows text on the conversation page of the counter display in the kitchen, to be read "
+            "rather than heard: a recipe, an ingredient list, numbered steps, a conversion table, a "
+            "schedule, or any answer longer than two or three sentences. Write the text in Markdown "
+            "(## headings, numbered steps, - bullet lists, **bold**). After calling this, say only "
+            "one short sentence aloud, such as \"The recipe is on the screen.\""
+        ),
+        "fields": {
+            "title": {
+                "name": "Title",
+                "description": "A short heading, such as the name of the recipe.",
+                "example": "Buttermilk pancakes",
+                "selector": {"text": {}},
+            },
+            "text": {
+                "name": "Text",
+                "description": "The full text, in Markdown. Up to about 8,000 characters.",
+                "required": True,
+                "selector": {"text": {"multiline": True}},
+            },
+        },
+        "sequence": [{
+            "action": "rest_command.counter_display",
+            "data": {"path": "conversation/show?title={{ title | default('') | urlencode }}"
+                             "&text={{ text | urlencode }}"},
+        }],
+        "mode": "queued",
+    },
+}
+
+# What Counter Home answered, as a sentence to say. rest_command gives {content, status}; content is
+# the tablet's JSON, with "say" in it.
+SAY = (
+    "{% set c = r.content if r is defined and r is mapping else none %}"
+    "{{ c.say if c is mapping and c.say is defined else "
+    "\"The counter display didn't answer, so the timer was not changed.\" }}"
+)
+
+AGENT_SCRIPTS["counter_timer"] = {
+    "alias": "Kitchen timer on the counter display",
+    "icon": "mdi:timer-outline",
+    "description": (
+        "Starts, changes, pauses, cancels or checks a kitchen timer on the counter display. In this "
+        "house timers run on the counter display, so use this tool for every timer or countdown "
+        "request (\"remind me in ten minutes\", \"twelve minutes for the pasta\", \"how long does the "
+        "roast have\"), even though this device is said not to be able to start timers. The result is "
+        "a sentence saying what happened; pass it on briefly."
+    ),
+    "fields": {
+        "command": {
+            "name": "Command",
+            "description": "start a new timer; add time to one (negative seconds take time off); pause, "
+                           "resume or cancel one; stop one that is ringing; status says what is left.",
+            "required": True,
+            "selector": {"select": {"options": ["start", "add", "pause", "resume", "cancel", "stop", "status"]}},
+        },
+        "seconds": {
+            "name": "Seconds",
+            "description": "For start: the length in seconds (600 for ten minutes). For add: the seconds to add.",
+            "selector": {"number": {"min": -86400, "max": 86400, "mode": "box"}},
+        },
+        "name": {
+            "name": "Name",
+            "description": "What the timer is for, one or two words (pasta, eggs). For start it names the "
+                           "new timer; otherwise it says which one, and \"all\" with cancel cancels every timer.",
+            "selector": {"text": {}},
+        },
+    },
+    "sequence": [
+        {
+            "action": "rest_command.counter_display",
+            "data": {"path": "timer/{{ command }}?seconds={{ seconds | default(0) | int(0) }}"
+                             "&name={{ name | default('') | urlencode }}"},
+            "response_variable": "r",
+            "continue_on_error": True,
+        },
+        {"variables": {"answer": {"result": SAY}}},
+        {"stop": "Answered", "response_variable": "answer"},
+    ],
+    "mode": "queued",
+}
+
+# Sentence triggers are tried before Home Assistant's own sentences and before the conversation
+# agent. These catch everything Home Assistant's built-in timer sentences match (they all contain
+# the word "timer") and a few ways of asking without it; the tablet works out what was meant.
+TIMER_SENTENCES = [
+    "{before} (timer|timers)",
+    "{before} (timer|timers) {after}",
+    "(timer|timers) {after}",
+    "how (much|long) [time] [is] (left|remaining)",
+    "how much (longer|time) [is there]",
+    "(stop|silence|cancel|turn off|shut off) [the|that] (alarm|beeping|ringing|buzzer|beeper)",
+]
+
+AUTOMATIONS = {
+    "counter_timer_voice": {
+        "alias": "Counter display, kitchen timers by voice",
+        "description": (
+            "Hands timer requests (\"set a timer for ten minutes\", \"cancel the pasta timer\") to the "
+            "counter display, which runs the timers and answers. Without this, Home Assistant "
+            "answers that timers are not supported on this device. It applies to every Assist "
+            "device: turn it off if a voice satellite with timers of its own joins the house."
+        ),
+        "mode": "queued",
+        "triggers": [{"trigger": "conversation", "command": TIMER_SENTENCES}],
+        "actions": [
+            {
+                "action": "rest_command.counter_display",
+                "data": {"path": "timer/voice?text={{ trigger.sentence | urlencode }}"},
+                "response_variable": "r",
+                "continue_on_error": True,
+            },
+            {"set_conversation_response": SAY},
+        ],
     },
 }
 
@@ -180,15 +318,58 @@ def step_agent(agent: str) -> None:
     print(f"  pipeline '{pipeline['name']}': conversation agent {agent}, local sentences first")
 
 
-def step_pipeline(wake_word_id: str) -> None:
+def offered_wake_words(ww: str) -> dict[str, str]:
+    (info,) = asyncio.run(ws_call([{"type": "wake_word/info", "entity_id": ww}]))
+    return {w["id"]: w["name"] for w in info["wake_words"]}
+
+
+def match_wake_word(wanted: str, ids: dict[str, str]) -> str | None:
+    """The offered id for [wanted]: the id itself, or the model that reads the same.
+
+    "Okay Counter", okay_counter and okay_counter.tflite all find a model whose id is okay_counter
+    or okay_counter_v0.1 (a trained file may carry a version).
+    """
+    if wanted in ids:
+        return wanted
+
+    def norm(text: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "_", text.lower().removesuffix(".tflite")).strip("_")
+
+    w = norm(wanted)
+    for wid, name in ids.items():
+        if w in (norm(wid), norm(name)) or norm(wid).startswith(w + "_v"):
+            return wid
+    return None
+
+
+def reload_openwakeword() -> None:
+    """New files in /share/openwakeword only show up after the Wyoming entry is reloaded."""
+    for e in ha_api.get("/api/config/config_entries/entry?domain=wyoming"):
+        if "openwakeword" in e["title"].lower():
+            ha_api.post(f"/api/config/config_entries/entry/{e['entry_id']}/reload")
+            print("  reloaded the openWakeWord integration to pick up new models")
+    time.sleep(5)
+
+
+def step_pipeline(wanted: str) -> None:
     ww = wake_word_entity()
     if not ww:
         print("  no wake_word entity yet; re-run once the openWakeWord add-on is up")
         return
-    (info,) = asyncio.run(ws_call([{"type": "wake_word/info", "entity_id": ww}]))
-    ids = {w["id"]: w["name"] for w in info["wake_words"]}
-    if wake_word_id not in ids:
-        sys.exit(f"  {ww} offers {', '.join(ids)}; '{wake_word_id}' is not one of them")
+    ids = offered_wake_words(ww)
+    wake_word_id = match_wake_word(wanted, ids)
+    if wake_word_id is None:
+        reload_openwakeword()
+        ww = wake_word_entity() or ww
+        ids = offered_wake_words(ww)
+        wake_word_id = match_wake_word(wanted, ids)
+    if wake_word_id is None:
+        sys.exit(
+            f"  {ww} offers {', '.join(ids)}; '{wanted}' is not one of them.\n"
+            "  For a wake word of your own, train it (about an hour, in the browser):\n"
+            "    https://www.home-assistant.io/voice_control/create_wake_word/\n"
+            "  copy the .tflite file to /share/openwakeword on the Home Assistant machine and re-run."
+        )
     (lst,) = asyncio.run(ws_call([{"type": "assist_pipeline/pipeline/list"}]))
     pipeline = next(p for p in lst["pipelines"] if p["id"] == lst["preferred_pipeline"])
     if pipeline.get("wake_word_entity") == ww and pipeline.get("wake_word_id") == wake_word_id:
@@ -204,7 +385,7 @@ def step_pipeline(wake_word_id: str) -> None:
 
 
 def step_scripts_and_aliases() -> None:
-    for sid, body in SCRIPTS.items():
+    for sid, body in {**SCRIPTS, **AGENT_SCRIPTS}.items():
         ha_api.post(f"/api/config/script/config/{sid}", body)
         print(f"  script.{sid} ({body['alias']})")
     time.sleep(3)  # saving scripts reloads them; aliases set during the reload are lost
@@ -212,14 +393,20 @@ def step_scripts_and_aliases() -> None:
     msgs = [{"type": "config/entity_registry/update", "entity_id": e, "aliases": a} for e, a in everything.items()]
     results = asyncio.run(ws_call(msgs))
     print(f"  aliases set on {len(results)} entities")
+    for aid, body in AUTOMATIONS.items():
+        ha_api.post(f"/api/config/automation/config/{aid}", body)
+        print(f"  automation {aid} ({body['alias']})")
+    exposed = list(everything) + [f"script.{sid}" for sid in AGENT_SCRIPTS]
     asyncio.run(ws_call([{"type": "homeassistant/expose_entity", "assistants": ["conversation"],
-                          "entity_ids": list(everything), "should_expose": True}]))
-    print(f"  {len(everything)} entities exposed to Assist")
+                          "entity_ids": exposed, "should_expose": True}]))
+    print(f"  {len(exposed)} entities exposed to Assist")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--wake-word", default="okay_nabu", help="okay_nabu, hey_jarvis, alexa, hey_mycroft or hey_rhasspy")
+    ap.add_argument("--wake-word", default="hey_jarvis",
+                    help="hey_jarvis (the default), okay_nabu, alexa, hey_mycroft or hey_rhasspy, or a model of your own "
+                         "in /share/openwakeword, by phrase or file name (\"okay counter\")")
     ap.add_argument("--conversation-agent", metavar="ENTITY",
                     help="conversation.* entity to answer with, e.g. conversation.claude_conversation (Anthropic integration)")
     args = ap.parse_args()
@@ -227,7 +414,7 @@ def main() -> None:
     print("Assist pipeline"); step_pipeline(args.wake_word)
     if args.conversation_agent:
         print("Conversation agent"); step_agent(args.conversation_agent)
-    print("Scripts and aliases"); step_scripts_and_aliases()
+    print("Scripts, timers and aliases"); step_scripts_and_aliases()
 
 
 if __name__ == "__main__":

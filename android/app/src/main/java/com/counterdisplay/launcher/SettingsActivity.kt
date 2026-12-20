@@ -56,11 +56,13 @@ class SettingsActivity : Activity() {
         }
         col.addView(edgeVol)
         val pauseHome = CheckBox(this).apply {
-            text = "Pause music and video when going back to the dashboard (not for the sleep screen)"
+            text = "Pause what plays when going back to the dashboard, except the apps below (not for the sleep screen)"
             isChecked = cfg.pauseMediaOnHome
             setTextColor(Color.WHITE)
         }
         col.addView(pauseHome)
+        val keepPlaying = field(col, "Apps that keep playing at the dashboard (package names, comma separated)",
+            cfg.keepPlayingApps.joinToString(", "), mono = true)
         val camAllowed = CheckBox(this).apply {
             text = "Allow the camera (Home Assistant can turn it on; a red CAM dot shows while it runs)"
             isChecked = cfg.cameraAllowed
@@ -74,6 +76,20 @@ class SettingsActivity : Activity() {
             setTextColor(Color.WHITE)
         }
         col.addView(voice)
+        val followUp = CheckBox(this).apply {
+            text = "When the voice answer is a question, listen for the reply without the wake word"
+            isChecked = cfg.voiceFollowUp
+            setTextColor(Color.WHITE)
+        }
+        col.addView(followUp)
+        val conversation = CheckBox(this).apply {
+            text = "Show voice requests on a conversation page over the dashboard (off: a caption at the bottom)"
+            isChecked = cfg.conversationScreen
+            setTextColor(Color.WHITE)
+        }
+        col.addView(conversation)
+        val timerVol = field(col, "Kitchen timers: volume while one rings, in percent, if it was lower (0 = leave the volume alone)",
+            cfg.timerVolume.toString(), number = true)
         val haToken = field(col, "Home Assistant long-lived access token (for voice; a non-admin user's token is enough)", cfg.haToken, mono = true)
         val pipeline = field(col, "Assist pipeline id (blank = Home Assistant's preferred pipeline)", cfg.voicePipeline, mono = true)
         val ambientMin = field(col, "Sleep screen: minutes between wallpaper changes", cfg.ambientIntervalMin.toString(), number = true)
@@ -100,6 +116,7 @@ class SettingsActivity : Activity() {
                 cfg.maxVolume = maxVol.text.toString().toIntOrNull() ?: Config.DEFAULT_MAX_VOLUME
                 cfg.edgeVolume = edgeVol.isChecked
                 cfg.pauseMediaOnHome = pauseHome.isChecked
+                cfg.keepPlayingApps = keepPlaying.text.toString().split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
                 VolumeOverlay.sync(this)
                 cfg.cameraAllowed = camAllowed.isChecked
                 cfg.cameraFacing = camFacing.text.toString().trim().lowercase()
@@ -107,6 +124,9 @@ class SettingsActivity : Activity() {
                     CameraStreamer.stop()             // Home Assistant turns it back on with the new camera
                 }
                 cfg.voiceEnabled = voice.isChecked
+                cfg.voiceFollowUp = followUp.isChecked
+                cfg.conversationScreen = conversation.isChecked
+                cfg.timerVolume = timerVol.text.toString().toIntOrNull() ?: 50
                 cfg.haToken = haToken.text.toString()
                 cfg.voicePipeline = pipeline.text.toString()
                 cfg.ambientIntervalMin = ambientMin.text.toString().toIntOrNull() ?: 10

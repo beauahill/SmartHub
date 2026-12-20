@@ -47,10 +47,13 @@ The full parts list is in [BOM.md](BOM.md).
 - **Camera.** The tablet's front camera, looking out through the bezel, can act as a security camera
   for Home Assistant. Counter Home serves snapshots and an MJPEG stream through its API, only while
   Home Assistant has turned the camera on, and only if it is allowed on the tablet.
-- **Voice.** Say "OK Nabu, open the gate" from across the kitchen: while the screen is on, Counter
+- **Voice.** Say "Hey Jarvis, open the gate" from across the kitchen: while the screen is on, Counter
   Home streams the microphone into Home Assistant's Assist pipeline, which detects the wake word
   (openWakeWord add-on), understands the request (Home Assistant Cloud speech-to-text) and answers
-  through the speakers. A green MIC dot shows in the dock whenever the microphone is open.
+  through the speakers. A green MIC dot shows in the dock whenever the microphone is open. The
+  request and the answer are written out on a white conversation page over the dashboard, where a
+  recipe or a list of steps stays up to be read. "Set a pasta timer for ten minutes" starts a
+  kitchen timer that counts down at the top of the screen and rings when it is done.
 - **Sleep screen.** When nobody has been near for two minutes the dashboard gives way to a large
   clock, the date and the outdoor temperature over a wallpaper that changes every ten minutes:
   your own photos, pictures from Home Assistant, or built-in gradients that follow the time of
@@ -723,10 +726,10 @@ replaced.
 
 | Time with nobody present | What happens |
 | --- | --- |
-| Someone arrives | Screen on. Brightness 25 from 22:00 to 06:00, auto otherwise |
+| Someone arrives | Screen on. Brightness 25 from 22:00 to 06:00, auto otherwise. An app that was left open (Spotify, YouTube TV) stays in front |
 | 2 minutes | Sleep screen (clock, date, outdoor temperature, rotating wallpaper), if the dashboard is in front |
 | 10 minutes, 23:00–06:00 only | Panel off; at 23:00 as well if it has been alone for 10 minutes. During the day the clock stays up |
-| 30 minutes | Back to the dashboard if another app was open, then the sleep screen (or panel off late at night) |
+| 30 minutes | Back to the dashboard if another app was open, then the sleep screen (or panel off late at night). Video pauses; music plays on (see "Music plays on at home") |
 
 All of these hang off `binary_sensor.counter_presence_presence`. If the radar stops reporting
 (the sensor sits at `unknown` or `unavailable`), none of them run, the panel stays on at full
@@ -759,7 +762,7 @@ colours follow the time of day. With no photos it shows only the gradients. Pict
 1920 x 1200 look best; bigger ones are scaled down on the tablet.
 
 **Hands-free voice.** `python3 homeassistant/scripts/setup_voice.py` prepares Home Assistant: it
-installs and starts the openWakeWord add-on, adds its Wyoming integration, puts "OK Nabu" on the
+installs and starts the openWakeWord add-on, adds its Wyoming integration, puts "Hey Jarvis" on the
 preferred Assist pipeline, creates one script per dock tile ("turn on the radio", "turn on
 Spotify", "turn on YouTube TV", "turn on IPTV", "turn on video call", "turn on the dashboard" open that
 app on the tablet) and gives the gate, garage doors, locks and sensors spoken aliases. The hub's Spotify
@@ -772,8 +775,85 @@ the tablet, tick "Hands-free voice" in Counter Home's settings and paste a long-
 (create one from the profile page of the non-admin `counter` user; an admin token also works but
 gives the tablet more than it needs). Voice runs only while the panel is on, so at night, with the
 screen off, the microphone is closed. `POST /voice/off` pauses it from an automation (a dinner
-party, say) and `/voice/on` resumes. The wake word can be changed with
-`setup_voice.py --wake-word hey_jarvis` (`okay_nabu`, `hey_jarvis`, `alexa`, `hey_mycroft`, `hey_rhasspy`).
+party, say) and `/voice/on` resumes. The wake word is "Hey Jarvis", one of the five openWakeWord
+ships with; `setup_voice.py --wake-word okay_nabu` picks another (`hey_jarvis`, `okay_nabu`,
+`alexa`, `hey_mycroft`, `hey_rhasspy`). Re-running the script is all it takes; nothing changes on
+the tablet.
+
+**Your own wake word ("Okay Counter").** Optional. openWakeWord only ships the five above; any
+other phrase is a model you train once. It takes about an hour in Google Colab, in the browser, with nothing to
+install:
+
+1. Open the training notebook linked from
+   [Home Assistant's wake word guide](https://www.home-assistant.io/voice_control/create_wake_word/),
+   type `okay counter` as the target word and press play to hear it. If it doesn't sound the way
+   you say it, respell it until it does.
+2. Choose Runtime > Run all and leave the tab open. It downloads a `.tflite` and an `.onnx` file;
+   only the `.tflite` is used.
+3. Copy the `.tflite` to `/share/openwakeword` on the Home Assistant machine (create the folder).
+   With the Terminal & SSH add-on that is `scp okay_counter.tflite root@<ha_ip>:/share/openwakeword/`;
+   the Samba add-on's `share` folder works too.
+4. Run `python3 homeassistant/scripts/setup_voice.py --wake-word "okay counter"`. It reloads the
+   openWakeWord integration so the new model is listed, finds it by phrase or file name and puts
+   it on the preferred pipeline. Nothing changes on the tablet.
+
+A trained model is tuned on synthetic voices, so try it from across the kitchen with music on. If
+it misses you or fires on the TV, adjust the notebook's settings (section 3) and train again, or
+change the add-on's `threshold` and `trigger_level`. `--wake-word hey_jarvis` goes back.
+
+**Follow-ups.** Since Counter Home 1.10.0 a request is part of a conversation. When the answer is a
+question ("Which lights, the kitchen or the porch?"), the hub chimes and listens for the reply
+straight away, with no second wake word; if nobody answers it goes back to waiting for the wake
+word. At most three questions in a row are answered this way, so a television can't keep a
+conversation going by itself. A request made within about five minutes of the last one continues
+the same conversation, so "and the porch light too" works. Home Assistant decides when an answer is
+a question; the built-in sentences rarely ask one, so this mostly shows with Claude as the brain.
+Turn the listening off with "listen for the reply" in Counter Home settings or
+`{"voiceFollowUp": false}`.
+
+**Conversation page.** A voice request is written out on a white page over the dashboard (the dock
+stays): "Listening…", what was understood, "Thinking…", then the answer in large type. How long
+the page stays depends on what is on it. A short exchange goes away by itself a few seconds after
+the answer. A long answer, or anything the assistant put there to be read, stays for half an hour
+or until you close it with the ✕, the Home button or Back; touching the page keeps it up, and it
+scrolls. The sleep screen can come up over it while nobody is near, and it is still there when you
+walk back. It only opens over the dashboard: with Spotify or YouTube TV in front the answer is
+spoken and the app is left alone. Turn it off in Counter Home settings or with
+`{"conversationScreen": false}` and requests show as a caption at the bottom, as before 1.10.0.
+
+Recipes and other long answers go to the page instead of being read out. `setup_voice.py` creates
+`script.counter_show` (title, text) and exposes it to Assist; a conversation agent such as Claude
+sees it as a tool, puts the recipe on the page in Markdown (headings, bullet and numbered lists,
+bold) and says one sentence aloud. That page comes forward over any app, with the music left
+playing. It is plain `POST /conversation/show`, so an automation can put text there too. The
+built-in sentences don't use it; this needs Claude (or Gemini) as the brain.
+
+**Kitchen timers.** "Set a timer for ten minutes", "five minute egg timer", "an hour and a half
+for the roast", "add two minutes to the pasta timer", "how long is left", "pause the timer",
+"cancel all timers". Up to six run at once, with or without a name. Each shows as a pill at the top
+of the screen, over the dashboard, the conversation page and the sleep screen; the ✕ on a pill
+cancels it. When one is done the panel comes on, Counter Home comes forward over whatever app is
+open, and a white page says so while it rings: three beeps and a pause, until you tap Stop or
+"+1 minute", say "stop the timer", or three minutes pass. The beeps duck the music and play at no
+less than 50 % volume (the speaker cap still applies; change it with "Kitchen timers: volume" in
+Counter Home settings or `{"timerVolume": 60}`, 0 leaves the volume alone). Saying the wake word
+quiets the ringing for a few seconds so the request can be heard. Timers survive a restart of the
+app.
+
+The timers run on the tablet (Counter Home 1.11.0), not in Home Assistant: its own voice timers
+only work on satellites that register for them, the tablet joins the pipeline over the websocket,
+and "set a timer" would be answered with "timers are not supported on this device". So
+`setup_voice.py` creates two things. The automation "Counter display, kitchen timers by voice" is
+a sentence trigger for anything with the word "timer" in it (and "how much time is left", "stop
+the alarm"); sentence triggers come before Home Assistant's own sentences and before Claude, so
+these requests go to `POST /timer/voice`, where the tablet works out what was asked and answers
+with the sentence to speak. And `script.counter_timer` (command, seconds, name) is the same as a
+tool for Claude, for requests put another way ("remind me in ten minutes to check the oven").
+The automation catches timer requests from every Assist device and runs them on the counter
+display; turn it off if a satellite with timers of its own joins the house. "Turn off the lights
+in five minutes" is still not supported. For automations, `/status` carries the timers, and the
+package adds `sensor.counter_display_timers` (how many) and
+`binary_sensor.counter_display_timer_ringing` (polled every 20 seconds).
 
 **Claude as the brain.** Out of the box Assist only understands its fixed sentences. Add the
 Anthropic integration (Settings > Devices & services > Add integration > Anthropic, with an API
@@ -782,6 +862,10 @@ Haiku), then run `setup_voice.py --conversation-agent conversation.claude_conver
 pipeline keeps trying the built-in sentences first, so "open the gate" is still instant and free,
 and hands anything else ("is anything unlocked?", "turn off everything but the kitchen") to Claude,
 which answers in plain speech. The wake word, speech-to-text and text-to-speech are unchanged.
+The entity id is under Developer tools > States (filter on `conversation.`); an integration that
+was removed and added again gets a suffix (`conversation.claude_conversation_2`). Any conversation
+agent works the same way: for Gemini, add the Google Gemini (Google Generative AI) integration with
+an API key from aistudio.google.com and pass its `conversation.*` entity instead.
 
 **Announcements.** `python3 homeassistant/scripts/setup_announcements.py` creates
 `script.counter_announce` (message, optional minimum volume, default 40%), which has the tablet
@@ -944,13 +1028,21 @@ Every call needs `Authorization: Bearer <token>` or `?token=<token>`. Port 2323.
 
 | Call | Does |
 | --- | --- |
-| `GET /status` | JSON: screenOn, ambient, launcherInFront, deviceOwner, kioskPaused, battery, charging, batteryTempC, volume, maxVolume, edgeVolume (on and permitted), pauseMediaOnHome, media, keepAlive, cameraAllowed, camera, voice, inCall, ip |
-| `POST /screen/on`, `/screen/off`, `/screen/toggle` | Panel power. Turning it off answers 409 during a video call |
+| `GET /status` | JSON: screenOn, ambient, conversation (the page is up), timers, timerRinging, launcherInFront, deviceOwner, kioskPaused, battery, charging, batteryTempC, volume, maxVolume, edgeVolume (on and permitted), pauseMediaOnHome, keepPlayingApps, media, keepAlive, cameraAllowed, camera, voice, inCall, ip |
+| `POST /screen/on`, `/screen/off`, `/screen/toggle` | Panel power. Turning it on takes the sleep screen down and leaves an open app in front. Turning it off answers 409 during a video call |
 | `POST /ambient/on`, `/ambient/off` | Sleep screen (clock, date, wallpaper), tap to dismiss. `/ambient/on` answers 409 during a video call |
 | `POST /ambient/info?temperature=44&unit=°F&condition=Sunny` or `?line=...` | The line under the clock on the sleep screen |
 | `GET /wallpapers`, `PUT /wallpapers/<name>` (image body, ≤ 20 MB), `DELETE /wallpapers/<name>` | Pictures for the sleep screen |
 | `POST /voice/on`, `/voice/off` | Start or pause hands-free voice (needs it enabled in settings). `/status` reports `voice` |
-| `POST /home` | Back to the dashboard from any app. Pauses whatever plays, like the Home button (see "Music stops at home" below); `POST /home?media=keep` leaves it playing |
+| `POST /conversation/show?title=...&text=...` (or the text as the request body) | Puts text on the conversation page, over any app: a recipe, steps, a list. Markdown headings, lists and bold are drawn; up to 20,000 characters. It stays for half an hour or until closed |
+| `POST /conversation/close` | Takes the conversation page down |
+| `POST /timer/start?seconds=600&name=pasta` (or `minutes=`, `hours=`) | Starts a kitchen timer. Like every `/timer/...` call it answers `{"ok", "say", "timers"}`: `say` is a sentence for whoever asked ("Pasta timer set for 10 minutes.") |
+| `POST /timer/add?seconds=60[&name=pasta]` | Adds time (negative takes it off); a ringing timer runs again for that long |
+| `POST /timer/pause`, `/timer/resume`, `/timer/cancel` `[?name=pasta]`, `/timer/cancel?all=1` | The named timer, or the only one |
+| `POST /timer/stop` | Silences and removes a timer that is ringing |
+| `POST /timer/status`, `GET /timers` | What is left, as a sentence and as a list (`id`, `name`, `seconds`, `remaining`, `state`: running, paused or ringing) |
+| `POST /timer/voice?text=add two minutes to the pasta timer` | A request in plain words, as speech-to-text wrote it |
+| `POST /home` | Back to the dashboard from any app. Pauses video and leaves music playing, like the Home button (see "Music plays on at home" below); `POST /home?media=keep` pauses nothing |
 | `GET /media` | What plays: `playing`, `app` (package), `state` (playing, paused, stopped, buffering, none), `title`, `artist`. Also in `/status` as `media` |
 | `POST /media/play`, `/media/pause`, `/media/playpause`, `/media/next`, `/media/previous`, `/media/stop` | Controls whichever app plays (Spotify, MassDroid, YouTube TV), else the last one used. Pause and stop act on everything playing |
 | `POST /launch?app=Music` | Tile label or package name |
@@ -965,7 +1057,7 @@ Every call needs `Authorization: Bearer <token>` or `?token=<token>`. Port 2323.
 | `POST /camera/off` | Camera off |
 | `GET /camera.jpg` | Latest frame as JPEG. 503 while the camera is off |
 | `GET /camera.mjpeg` | MJPEG stream, up to 3 at once. It ends when the camera turns off |
-| `GET /config`, `POST /config` | Read or change settings as JSON: haUrl, haCertName, tiles, dockSide, kioskLock, maxVolume, edgeVolume, cameraFacing, cameraWidth, cameraFps, cameraQuality, cameraRotation, pauseMediaOnHome, keepAliveApps, pin, port, voiceEnabled, voicePipeline, haToken (write-only), ambientIntervalMin, wallpaperUrls |
+| `GET /config`, `POST /config` | Read or change settings as JSON: haUrl, haCertName, tiles, dockSide, kioskLock, maxVolume, edgeVolume, cameraFacing, cameraWidth, cameraFps, cameraQuality, cameraRotation, pauseMediaOnHome, keepPlayingApps, keepAliveApps, pin, port, voiceEnabled, voiceFollowUp, conversationScreen, timerVolume, voicePipeline, haToken (write-only), ambientIntervalMin, wallpaperUrls |
 
 `volume` and `maxVolume` are percentages of the tablet's media volume range.
 
@@ -1022,12 +1114,25 @@ four places, all held under the cap:
   the dashboard).
 - `POST /volume`.
 
-**Music stops at home.** Going back to the dashboard pauses whatever plays: the Home button or
-back gesture out of Spotify or YouTube TV, a `home` dock tile, and `POST /home` (so the "nobody
-around for 30 minutes" automation stops forgotten music too). The sleep screen, waking the panel,
-`POST /navigate` and `POST /home?media=keep` leave it playing, as does music cast to the hub from a
-phone while the dashboard is up. Turn it off in Counter Home settings or with
-`{"pauseMediaOnHome": false}`.
+**Music plays on at home.** Going back to the dashboard (the Home button or back gesture out of an
+app, a `home` dock tile, `POST /home`) pauses video and leaves music alone. The apps in
+`keepPlayingApps` keep playing: Spotify, MassDroid and the Radio tile (`com.spotify.music`,
+`net.asksakis.massdroidv2`, `com.radiocom`) by default, so you can leave Spotify to check a sensor
+and the song carries on. Everything else (YouTube TV, YouTube, IPTV) pauses. Tap the app's tile to
+go back to where you were. To stop the music from the dashboard, swipe in from the right edge for
+the play/pause button, say "pause the hub", or call `POST /media/pause`. Change the list in Counter
+Home settings or with `{"keepPlayingApps": ["com.spotify.music"]}`; an empty list pauses everything,
+as before 1.10.0. `{"pauseMediaOnHome": false}` pauses nothing at all. The sleep screen, waking the
+panel, `POST /navigate` and `POST /home?media=keep` never pause anything, and neither does music
+cast to the hub from a phone while the dashboard is up. The "nobody around for 30 minutes"
+automation uses `/home`, so it stops a forgotten TV stream but not music; add a `media/pause` call
+in front of it if you want both stopped.
+
+**Walking away from an app.** The radar wakes the panel with `POST /screen/on`. Since 1.10.0 that
+leaves an open app in front. Before, it brought the dashboard forward, so stepping away from
+Spotify for a moment (or the radar losing you for a few seconds) ended with the dashboard over it.
+The wake automation in the package also skips `screen/on` while the panel is on with an app in
+front, which covers a tablet still on an older Counter Home.
 
 Counter Home reaches the apps through their media sessions, using the notification-listener access
 setup.sh already grants for incoming calls

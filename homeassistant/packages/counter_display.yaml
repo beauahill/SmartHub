@@ -43,6 +43,11 @@ rest:
         unique_id: counter_display_volume
         value_template: "{{ value_json.volume }}"
         unit_of_measurement: "%"
+      # Kitchen timers run on the tablet (Counter Home 1.11+); the list is in /status.
+      - name: Counter display timers
+        unique_id: counter_display_timers
+        value_template: "{{ value_json.timers | default([]) | count }}"
+        icon: mdi:timer-outline
     binary_sensor:
       - name: Counter display screen
         unique_id: counter_display_screen
@@ -56,6 +61,10 @@ rest:
       - name: Counter display camera
         unique_id: counter_display_camera
         value_template: "{{ value_json.camera.running }}"
+      - name: Counter display timer ringing
+        unique_id: counter_display_timer_ringing
+        value_template: "{{ value_json.timerRinging | default(false) }}"
+        icon: mdi:timer-alert-outline
 
 # Media volume slider for the dashboard. The tablet's side keys are hidden by the bezel, so this,
 # the Volume dock tile and POST /volume are the ways to change it. The app's cap still applies.
@@ -90,9 +99,18 @@ automation:
         entity_id: binary_sensor.counter_presence_presence
         to: "on"
     actions:
-      - action: rest_command.counter_display
-        data:
-          path: screen/on
+      # Nothing to wake while the panel is on with Spotify or YouTube TV in front. Counter Home before
+      # 1.10.0 answered screen/on by bringing the dashboard forward, over the app someone had just
+      # stepped away from; 1.10.0 leaves the app where it is either way.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ not (is_state('binary_sensor.counter_display_screen', 'on')
+                      and is_state('binary_sensor.counter_display_launcher_in_front', 'off')) }}
+        then:
+          - action: rest_command.counter_display
+            data:
+              path: screen/on
       - action: rest_command.counter_display
         data:
           # Dim at night, auto brightness during the day.
@@ -143,6 +161,9 @@ automation:
         data:
           path: screen/off
 
+  # `home` pauses video (YouTube TV, IPTV) and leaves the music apps in Counter Home's keepPlayingApps
+  # playing: the radar only sees the counter, and music is often for the next room. To stop the music
+  # as well, put a `media/pause` call in front of it.
   - id: counter_display_return_home
     alias: Counter display, back to the dashboard after 30 minutes alone
     triggers:

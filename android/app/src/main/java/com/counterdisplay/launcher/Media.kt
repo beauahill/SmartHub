@@ -86,10 +86,14 @@ object Media {
     /** The session the buttons act on: the one playing, else the last one used. */
     private fun target(ctx: Context): MediaController? = sessions(ctx).let { s -> playing(ctx, s).firstOrNull() ?: s.firstOrNull() }
 
-    /** Pauses everything that plays. Returns true if something was playing. */
-    fun pause(ctx: Context): Boolean {
+    /**
+     * Pauses everything that plays, except the apps in [keep]. Returns true if something was paused.
+     * [left] is the app whose screen is being left, when known: audio that no session owns up to is
+     * taken to be that app's.
+     */
+    fun pause(ctx: Context, keep: Set<String> = emptySet(), left: String? = null): Boolean {
         val all = sessions(ctx)
-        val playing = playing(ctx, all)
+        val playing = playing(ctx, all).filter { it.packageName !in keep }
         for (c in playing) {
             Log.i(TAG, "pausing ${c.packageName}")
             // Some apps only offer stop; pause keeps the place in the song when it can.
@@ -97,7 +101,7 @@ object Media {
             else c.transportControls.stop()
         }
         // Audio with no session owning up to it (YouTube TV live): take the focus from whoever plays.
-        if (all.none { it.active() } && am(ctx).isMusicActive && !Announcer.speaking) {
+        if (all.none { it.active() } && am(ctx).isMusicActive && !Announcer.speaking && (left == null || left !in keep)) {
             takeFocus(ctx)
             return true
         }
@@ -155,13 +159,14 @@ object Media {
     }
 
     /**
-     * Going back to the dashboard (Home tile, POST /home, coming back from an app): stop the music,
-     * as the setting asks. Never during a video call.
+     * Going back to the dashboard (Home tile, POST /home, coming back from an app): stop what plays,
+     * as the setting asks, except the music apps in [Config.keepPlayingApps], which carry on while
+     * someone checks the dashboard. Never during a video call.
      */
     fun pauseForHome(ctx: Context, cfg: Config, why: String) {
         if (!cfg.pauseMediaOnHome || Calls.inCall(ctx)) return
         try {
-            if (pause(ctx)) Log.i(TAG, "media paused: $why")
+            if (pause(ctx, cfg.keepPlayingApps.toSet(), State.lastApp)) Log.i(TAG, "media paused: $why")
         } catch (e: Exception) {
             Log.w(TAG, "media pause failed", e)
         }
