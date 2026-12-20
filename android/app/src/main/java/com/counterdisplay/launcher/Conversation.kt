@@ -55,6 +55,7 @@ class ConversationView(ctx: Context) : FrameLayout(ctx) {
     private var statusText: String? = null
     private var pulse: ObjectAnimator? = null
     private var keep = false                       // something long is on the page: it stays
+    private var turn: View? = null                 // where the request being answered starts on the page
     private val closer = Runnable { close() }
 
     init {
@@ -111,6 +112,7 @@ class ConversationView(ctx: Context) : FrameLayout(ctx) {
         visibility = View.GONE
         list.removeAllViews()
         keep = false
+        turn = null
         showStatus(null)
         if (was) onOpenChanged?.invoke(false)
     }
@@ -123,6 +125,7 @@ class ConversationView(ctx: Context) : FrameLayout(ctx) {
 
     /** What speech-to-text understood. */
     fun heard(text: String) {
+        turn = null
         if (text.isNotBlank()) add(line(22f, INK).apply {
             this.text = text.trim()
             maxWidth = dp(620)
@@ -141,6 +144,7 @@ class ConversationView(ctx: Context) : FrameLayout(ctx) {
             setLineSpacing(0f, 1.25f)
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(20) })
         keep = keep || long
+        turn = null
         showStatus(null)
         closeIn(if (keep) KEEP_MS else lingerMs(text))
     }
@@ -155,6 +159,7 @@ class ConversationView(ctx: Context) : FrameLayout(ctx) {
     fun note(text: String) {
         add(line(18f, MUTED).apply { this.text = text },
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18) })
+        turn = null
         showStatus(null)
         closeIn(if (keep) KEEP_MS else 12_000L)
     }
@@ -189,8 +194,11 @@ class ConversationView(ctx: Context) : FrameLayout(ctx) {
         list.addView(v, lp)
         while (list.childCount > MAX_ITEMS) list.removeViewAt(0)
         showStatus(statusText)
-        // The newest thing starts at the top of what you can see; a long answer is read from its first line.
-        scroll.post { scroll.smoothScrollTo(0, max(0, v.top - dp(28))) }
+        // The request being answered starts at the top of what you can see, so a long answer is read
+        // from its first line and a recipe keeps its title when "it's on the screen" is added below it.
+        val from = turn ?: v
+        if (turn == null) turn = v
+        scroll.post { scroll.smoothScrollTo(0, max(0, from.top - dp(28))) }
     }
 
     /** The large line in the middle of an empty page, or the pill at the bottom of a filled one. */
