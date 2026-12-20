@@ -82,6 +82,12 @@ class SettingsActivity : Activity() {
             setTextColor(Color.WHITE)
         }
         col.addView(followUp)
+        val conversation = CheckBox(this).apply {
+            text = "Show voice requests on a conversation page over the dashboard (off: a caption at the bottom)"
+            isChecked = cfg.conversationScreen
+            setTextColor(Color.WHITE)
+        }
+        col.addView(conversation)
         val haToken = field(col, "Home Assistant long-lived access token (for voice; a non-admin user's token is enough)", cfg.haToken, mono = true)
         val pipeline = field(col, "Assist pipeline id (blank = Home Assistant's preferred pipeline)", cfg.voicePipeline, mono = true)
         val ambientMin = field(col, "Sleep screen: minutes between wallpaper changes", cfg.ambientIntervalMin.toString(), number = true)
@@ -117,6 +123,7 @@ class SettingsActivity : Activity() {
                 }
                 cfg.voiceEnabled = voice.isChecked
                 cfg.voiceFollowUp = followUp.isChecked
+                cfg.conversationScreen = conversation.isChecked
                 cfg.haToken = haToken.text.toString()
                 cfg.voicePipeline = pipeline.text.toString()
                 cfg.ambientIntervalMin = ambientMin.text.toString().toIntOrNull() ?: 10

@@ -11,6 +11,8 @@
 3. Creates one script per dock tile (Radio, Spotify, YouTube TV, IPTV, Counter dashboard) so
    "turn on <app>" opens it on the tablet, exposes them and the hub's Spotify player to Assist, and
    gives the gate, garage doors, locks and sensors short aliases so "open the gate" just works.
+4. Creates script.counter_show, the tool a conversation agent such as Claude uses to put a recipe,
+   a list or steps on the tablet's conversation page instead of reading them all out.
 
 A wake word of your own ("okay counter") is an openWakeWord model you train once, about an hour in
 Google's Colab with nothing to install: https://www.home-assistant.io/voice_control/create_wake_word/
@@ -100,6 +102,42 @@ SCRIPTS = {
         "description": "Brings the counter display back to its dashboard. Say: turn on the counter dashboard.",
         "sequence": [{"action": "rest_command.counter_display", "data": {"path": "home"}}],
         "mode": "single",
+    },
+}
+
+# Tools for a conversation agent (Claude). The agent reads the description and the fields, and calls
+# the script when it fits; nobody says these by name, so they get no spoken aliases.
+AGENT_SCRIPTS = {
+    "counter_show": {
+        "alias": "Show on the counter display",
+        "icon": "mdi:text-box-outline",
+        "description": (
+            "Shows text on the conversation page of the counter display in the kitchen, to be read "
+            "rather than heard: a recipe, an ingredient list, numbered steps, a conversion table, a "
+            "schedule, or any answer longer than two or three sentences. Write the text in Markdown "
+            "(## headings, numbered steps, - bullet lists, **bold**). After calling this, say only "
+            "one short sentence aloud, such as \"The recipe is on the screen.\""
+        ),
+        "fields": {
+            "title": {
+                "name": "Title",
+                "description": "A short heading, such as the name of the recipe.",
+                "example": "Buttermilk pancakes",
+                "selector": {"text": {}},
+            },
+            "text": {
+                "name": "Text",
+                "description": "The full text, in Markdown. Up to about 8,000 characters.",
+                "required": True,
+                "selector": {"text": {"multiline": True}},
+            },
+        },
+        "sequence": [{
+            "action": "rest_command.counter_display",
+            "data": {"path": "conversation/show?title={{ title | default('') | urlencode }}"
+                             "&text={{ text | urlencode }}"},
+        }],
+        "mode": "queued",
     },
 }
 
@@ -255,7 +293,7 @@ def step_pipeline(wanted: str) -> None:
 
 
 def step_scripts_and_aliases() -> None:
-    for sid, body in SCRIPTS.items():
+    for sid, body in {**SCRIPTS, **AGENT_SCRIPTS}.items():
         ha_api.post(f"/api/config/script/config/{sid}", body)
         print(f"  script.{sid} ({body['alias']})")
     time.sleep(3)  # saving scripts reloads them; aliases set during the reload are lost
@@ -263,9 +301,10 @@ def step_scripts_and_aliases() -> None:
     msgs = [{"type": "config/entity_registry/update", "entity_id": e, "aliases": a} for e, a in everything.items()]
     results = asyncio.run(ws_call(msgs))
     print(f"  aliases set on {len(results)} entities")
+    exposed = list(everything) + [f"script.{sid}" for sid in AGENT_SCRIPTS]
     asyncio.run(ws_call([{"type": "homeassistant/expose_entity", "assistants": ["conversation"],
-                          "entity_ids": list(everything), "should_expose": True}]))
-    print(f"  {len(everything)} entities exposed to Assist")
+                          "entity_ids": exposed, "should_expose": True}]))
+    print(f"  {len(exposed)} entities exposed to Assist")
 
 
 def main() -> None:

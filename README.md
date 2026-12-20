@@ -50,7 +50,9 @@ The full parts list is in [BOM.md](BOM.md).
 - **Voice.** Say "OK Nabu, open the gate" from across the kitchen: while the screen is on, Counter
   Home streams the microphone into Home Assistant's Assist pipeline, which detects the wake word
   (openWakeWord add-on), understands the request (Home Assistant Cloud speech-to-text) and answers
-  through the speakers. A green MIC dot shows in the dock whenever the microphone is open.
+  through the speakers. A green MIC dot shows in the dock whenever the microphone is open. The
+  request and the answer are written out on a white conversation page over the dashboard, where a
+  recipe or a list of steps stays up to be read.
 - **Sleep screen.** When nobody has been near for two minutes the dashboard gives way to a large
   clock, the date and the outdoor temperature over a wallpaper that changes every ten minutes:
   your own photos, pictures from Home Assistant, or built-in gradients that follow the time of
@@ -806,6 +808,27 @@ a question; the built-in sentences rarely ask one, so this mostly shows with Cla
 Turn the listening off with "listen for the reply" in Counter Home settings or
 `{"voiceFollowUp": false}`.
 
+**Conversation page.** A voice request is written out on a white page over the dashboard (the dock
+stays): "Listening…", what was understood, "Thinking…", then the answer in large type. How long
+the page stays depends on what is on it. A short exchange goes away by itself a few seconds after
+the answer. A long answer, or anything the assistant put there to be read, stays for half an hour
+or until you close it with the ✕, the Home button or Back; touching the page keeps it up, and it
+scrolls. The sleep screen can come up over it while nobody is near, and it is still there when you
+walk back. It only opens over the dashboard: with Spotify or YouTube TV in front the answer is
+spoken and the app is left alone. Turn it off in Counter Home settings or with
+`{"conversationScreen": false}` and requests show as a caption at the bottom, as before 1.10.0.
+
+Recipes and other long answers go to the page instead of being read out. `setup_voice.py` creates
+`script.counter_show` (title, text) and exposes it to Assist; a conversation agent such as Claude
+sees it as a tool, puts the recipe on the page in Markdown (headings, bullet and numbered lists,
+bold) and says one sentence aloud. That page comes forward over any app, with the music left
+playing. It is plain `POST /conversation/show`, so an automation can put text there too. The
+built-in sentences don't use it; this needs Claude (or Gemini) as the brain.
+
+Timers are not part of this yet. Home Assistant's own voice timers only work on its satellite
+devices, and the tablet joins the pipeline over the websocket, so "set a timer for five minutes"
+is answered with "timers are not supported on this device".
+
 **Claude as the brain.** Out of the box Assist only understands its fixed sentences. Add the
 Anthropic integration (Settings > Devices & services > Add integration > Anthropic, with an API
 key from console.anthropic.com; tick "Control Home Assistant" and pick a fast model such as
@@ -979,12 +1002,14 @@ Every call needs `Authorization: Bearer <token>` or `?token=<token>`. Port 2323.
 
 | Call | Does |
 | --- | --- |
-| `GET /status` | JSON: screenOn, ambient, launcherInFront, deviceOwner, kioskPaused, battery, charging, batteryTempC, volume, maxVolume, edgeVolume (on and permitted), pauseMediaOnHome, keepPlayingApps, media, keepAlive, cameraAllowed, camera, voice, inCall, ip |
+| `GET /status` | JSON: screenOn, ambient, conversation (the page is up), launcherInFront, deviceOwner, kioskPaused, battery, charging, batteryTempC, volume, maxVolume, edgeVolume (on and permitted), pauseMediaOnHome, keepPlayingApps, media, keepAlive, cameraAllowed, camera, voice, inCall, ip |
 | `POST /screen/on`, `/screen/off`, `/screen/toggle` | Panel power. Turning it on takes the sleep screen down and leaves an open app in front. Turning it off answers 409 during a video call |
 | `POST /ambient/on`, `/ambient/off` | Sleep screen (clock, date, wallpaper), tap to dismiss. `/ambient/on` answers 409 during a video call |
 | `POST /ambient/info?temperature=44&unit=°F&condition=Sunny` or `?line=...` | The line under the clock on the sleep screen |
 | `GET /wallpapers`, `PUT /wallpapers/<name>` (image body, ≤ 20 MB), `DELETE /wallpapers/<name>` | Pictures for the sleep screen |
 | `POST /voice/on`, `/voice/off` | Start or pause hands-free voice (needs it enabled in settings). `/status` reports `voice` |
+| `POST /conversation/show?title=...&text=...` (or the text as the request body) | Puts text on the conversation page, over any app: a recipe, steps, a list. Markdown headings, lists and bold are drawn; up to 20,000 characters. It stays for half an hour or until closed |
+| `POST /conversation/close` | Takes the conversation page down |
 | `POST /home` | Back to the dashboard from any app. Pauses video and leaves music playing, like the Home button (see "Music plays on at home" below); `POST /home?media=keep` pauses nothing |
 | `GET /media` | What plays: `playing`, `app` (package), `state` (playing, paused, stopped, buffering, none), `title`, `artist`. Also in `/status` as `media` |
 | `POST /media/play`, `/media/pause`, `/media/playpause`, `/media/next`, `/media/previous`, `/media/stop` | Controls whichever app plays (Spotify, MassDroid, YouTube TV), else the last one used. Pause and stop act on everything playing |
@@ -1000,7 +1025,7 @@ Every call needs `Authorization: Bearer <token>` or `?token=<token>`. Port 2323.
 | `POST /camera/off` | Camera off |
 | `GET /camera.jpg` | Latest frame as JPEG. 503 while the camera is off |
 | `GET /camera.mjpeg` | MJPEG stream, up to 3 at once. It ends when the camera turns off |
-| `GET /config`, `POST /config` | Read or change settings as JSON: haUrl, haCertName, tiles, dockSide, kioskLock, maxVolume, edgeVolume, cameraFacing, cameraWidth, cameraFps, cameraQuality, cameraRotation, pauseMediaOnHome, keepPlayingApps, keepAliveApps, pin, port, voiceEnabled, voiceFollowUp, voicePipeline, haToken (write-only), ambientIntervalMin, wallpaperUrls |
+| `GET /config`, `POST /config` | Read or change settings as JSON: haUrl, haCertName, tiles, dockSide, kioskLock, maxVolume, edgeVolume, cameraFacing, cameraWidth, cameraFps, cameraQuality, cameraRotation, pauseMediaOnHome, keepPlayingApps, keepAliveApps, pin, port, voiceEnabled, voiceFollowUp, conversationScreen, voicePipeline, haToken (write-only), ambientIntervalMin, wallpaperUrls |
 
 `volume` and `maxVolume` are percentages of the tablet's media volume range.
 

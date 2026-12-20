@@ -51,6 +51,8 @@ object State {
     @Volatile var lastApp: String? = null
     /** Set when Home Assistant brings the launcher up without anyone going home (wake, sleep screen, a URL). */
     @Volatile var quietReturn = false
+    /** True while the conversation page is up over the dashboard. */
+    @Volatile var conversation = false
 }
 
 class MainActivity : Activity() {
@@ -60,6 +62,8 @@ class MainActivity : Activity() {
     private lateinit var dock: LinearLayout
     private lateinit var content: LinearLayout
     private lateinit var ambient: AmbientView
+    private lateinit var stage: FrameLayout          // the dashboard, with the conversation page over it
+    private lateinit var conversation: ConversationView
     private lateinit var offline: TextView
     private lateinit var caption: TextView
     private var camIndicator: TextView? = null
@@ -121,6 +125,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             ambient.visibility == View.VISIBLE -> setAmbient(false)
+            conversation.isOpen -> conversation.close()
             web.canGoBack() -> web.goBack()
             else -> Unit
         }
@@ -131,8 +136,8 @@ class MainActivity : Activity() {
         handleProvision(intent)
         // The Home button from another app counts as going home, whichever way that app was opened.
         if (!State.foreground && intent?.hasCategory(Intent.CATEGORY_HOME) == true) State.awayInApp = true
-        // Pressing home while already home: scroll the dashboard back to its first view.
-        if (State.foreground && intent?.hasCategory(Intent.CATEGORY_HOME) == true) loadDashboard()
+        // Pressing home while already home: the dashboard's first view, with the conversation page put away.
+        if (State.foreground && intent?.hasCategory(Intent.CATEGORY_HOME) == true) { conversation.close(); loadDashboard() }
     }
 
     // ---------------------------------------------------------------- UI
@@ -155,6 +160,12 @@ class MainActivity : Activity() {
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(web, true)
+        }
+
+        conversation = ConversationView(this).apply { onOpenChanged = { open -> State.conversation = open } }
+        stage = FrameLayout(this).apply {
+            addView(web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(conversation, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
 
         dock = LinearLayout(this)   // styled and filled by layoutDock()
@@ -273,11 +284,10 @@ class MainActivity : Activity() {
                     else LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
         val dockLp = if (bottom) LinearLayout.LayoutParams(MATCH_PARENT, dp(Dock.SIZE_DP))
                      else LinearLayout.LayoutParams(dp(Dock.SIZE_DP), MATCH_PARENT)
-        (web.parent as? LinearLayout)?.removeView(web)
         if (side == "left") {
-            content.addView(dock, dockLp); content.addView(web, webLp)
+            content.addView(dock, dockLp); content.addView(stage, webLp)
         } else {
-            content.addView(web, webLp); content.addView(dock, dockLp)
+            content.addView(stage, webLp); content.addView(dock, dockLp)
         }
     }
 
@@ -320,7 +330,7 @@ class MainActivity : Activity() {
         when (tile.action) {
             "assist" -> openAssist()
             "reload" -> web.reload()
-            "home" -> { Media.pauseForHome(this, cfg, "home tile"); loadDashboard() }
+            "home" -> { Media.pauseForHome(this, cfg, "home tile"); conversation.close(); loadDashboard() }
             "volume" -> Volume.showPanel(this)
             "volume_up" -> { Volume.step(this, cfg, true); Volume.showPanel(this) }
             "volume_down" -> { Volume.step(this, cfg, false); Volume.showPanel(this) }
@@ -364,6 +374,7 @@ class MainActivity : Activity() {
         // Already handled (or deliberately kept playing), so the return from the app doesn't pause again.
         State.awayInApp = false
         setAmbient(false)
+        conversation.close()
         bringToFront()
         loadDashboard()
     }
@@ -400,16 +411,48 @@ class MainActivity : Activity() {
         handler.postDelayed(hideCaption, forMs)
     }
 
+    /**
+     * A voice request, step by step. With the conversation page on (the default) it is written out
+     * there; otherwise, or while another app is in front, it is the caption at the bottom as before.
+     */
     private fun onVoice(ev: VoiceSatellite.Event) {
+        val page = conversation.isOpen
         when (ev) {
             VoiceSatellite.Event.Started -> showMicState(true)
             VoiceSatellite.Event.Stopped -> { showMicState(false); caption.visibility = View.GONE }
-            VoiceSatellite.Event.WakeWord -> { Kiosk.screenOn(this); showCaption("Listening…", 15_000) }
-            VoiceSatellite.Event.Quiet -> caption.visibility = View.GONE
-            is VoiceSatellite.Event.Heard -> showCaption("“${ev.text}”", 15_000)
-            is VoiceSatellite.Event.Reply -> showCaption(ev.text.ifBlank { "Done" })
-            is VoiceSatellite.Event.Error -> if (caption.visibility == View.VISIBLE) showCaption("Voice: ${ev.message}")
+            VoiceSatellite.Event.WakeWord -> {
+                Kiosk.screenOn(this)
+                if (openConversation()) conversation.listening() else showCaption("Listening…", 15_000)
+            }
+            VoiceSatellite.Event.Quiet -> if (page) conversation.quiet() else caption.visibility = View.GONE
+            is VoiceSatellite.Event.Heard -> if (page) conversation.heard(ev.text) else showCaption("“${ev.text}”", 15_000)
+            is VoiceSatellite.Event.Reply ->
+                if (page) conversation.answer(ev.text.ifBlank { "Done." }) else showCaption(ev.text.ifBlank { "Done" })
+            is VoiceSatellite.Event.Error ->
+                if (page) conversation.note("Voice: ${ev.message}")
+                else if (caption.visibility == View.VISIBLE) showCaption("Voice: ${ev.message}")
         }
+    }
+
+    /**
+     * Puts the conversation page up for a voice request, and the sleep screen down. Only over the
+     * dashboard: with Spotify or YouTube TV in front the answer is spoken and the app is left alone.
+     * A page that is already up (behind an app) still follows along.
+     */
+    private fun openConversation(): Boolean {
+        if (!cfg.conversationScreen) return false
+        if (!State.foreground) return conversation.isOpen
+        setAmbient(false)
+        conversation.open()
+        return true
+    }
+
+    /** POST /conversation/show: text the assistant wants read, not heard. Comes forward over any app. */
+    private fun showOnConversation(title: String, text: String) {
+        setAmbient(false)
+        bringToFrontQuietly()
+        conversation.open()
+        conversation.show(title, text)
     }
 
     private fun onCommand(cmd: Command) {
@@ -421,7 +464,10 @@ class MainActivity : Activity() {
             Command.WakeUp -> { if (!State.awayInApp) bringToFrontQuietly(); hideSystemBars() }
             is Command.Ambient -> { if (cmd.on) bringToFrontQuietly(); setAmbient(cmd.on) }
             is Command.Launch -> launch(cmd.app)
-            is Command.Navigate -> { setAmbient(false); bringToFrontQuietly(); web.loadUrl(cmd.url) }
+            // The page Home Assistant asks for (a camera when the doorbell rings) has to be seen.
+            is Command.Navigate -> { setAmbient(false); conversation.close(); bringToFrontQuietly(); web.loadUrl(cmd.url) }
+            is Command.ShowText -> showOnConversation(cmd.title, cmd.text)
+            Command.CloseConversation -> conversation.close()
             Command.Assist -> openAssist()
             is Command.CameraState -> showCameraState(cmd.on)
             is Command.AmbientInfo -> ambient.setInfo(cmd.line)

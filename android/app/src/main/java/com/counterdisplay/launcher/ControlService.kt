@@ -286,7 +286,7 @@ class ControlService : Service() {
             if (c < 0) return if (sb.isEmpty()) null else sb.toString()
             if (c == '\n'.code) return sb.toString().trimEnd('\r')
             sb.append(c.toChar())
-            if (sb.length > 16384) throw IllegalArgumentException("header line too long")
+            if (sb.length > 65536) throw IllegalArgumentException("header line too long")   // room for /conversation/show?text=
         }
     }
 
@@ -365,6 +365,15 @@ class ControlService : Service() {
                 val floor = q["volume"]?.toIntOrNull()?.coerceIn(0, 100)
                 mainHandler.post { Announcer.say(this, cfg, text.take(1000), floor) }
             }
+            // Text to read rather than hear. The assistant's "show this on the counter" tool lands here.
+            "/conversation/show" -> {
+                val text = q["text"]?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: body.toString(Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
+                    ?: return 400 to err("missing text")
+                Kiosk.screenOn(this)
+                Bus.post(Command.ShowText(q["title"]?.trim().orEmpty().take(200), text.take(MAX_SHOWN_TEXT)))
+            }
+            "/conversation/close" -> Bus.post(Command.CloseConversation)
             "/camera/on" -> {
                 if (!cfg.cameraAllowed) return 403 to err("camera is turned off in Counter Home settings")
                 if (!cameraForeground) goForeground(withDevices = true)
@@ -450,6 +459,7 @@ class ControlService : Service() {
             .put("screenOn", Kiosk.isScreenOn(this))
             .put("ambient", State.ambient)
             .put("ambientInfo", State.ambientInfo)
+            .put("conversation", State.conversation)
             .put("launcherInFront", State.foreground)
             .put("deviceOwner", Kiosk.isOwner(this))
             .put("kioskPaused", State.kioskPaused)
@@ -546,6 +556,7 @@ class ControlService : Service() {
         const val ACTION_SYNC_VOICE = "sync_voice"
         private const val MAX_STREAMS = 3
         private const val MAX_UPLOAD = 20L shl 20
+        private const val MAX_SHOWN_TEXT = 20_000          // characters on the conversation page
         private const val BOUNDARY = "counterframe"
         @Volatile private var cameraForeground = false
         @Volatile private var micForeground = false
