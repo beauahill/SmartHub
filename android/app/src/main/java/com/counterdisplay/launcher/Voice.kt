@@ -36,6 +36,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * and answers with speech, which this plays through the tablet speaker. One pipeline run handles
  * one request, so the loop simply starts another run when one ends.
  *
+ * The wake word model fires on a television or a chat now and then. So a detection is checked before
+ * anyone notices it: the last few seconds of sound go through speech-to-text, and unless the words
+ * include the wake word ([WakeCheck]) the run is dropped without a chime or a page. The request is
+ * already being recorded meanwhile, so nothing said right after the wake word is lost.
+ *
  * Runs are tied into conversations. When the answer is a question ("Which lights?"), the next run
  * skips the wake word and listens straight away, so the reply needs no second "Hey Jarvis". And a
  * request made within a few minutes of the last one continues the same conversation, so the agent
@@ -48,6 +53,8 @@ object VoiceSatellite {
     private const val SAMPLE_RATE = 16_000
     private const val CHUNK_SAMPLES = 1024                       // 64 ms per frame
     private const val WAKE_TIMEOUT_S = 3600                      // one pipeline run listens this long
+    private const val CHECK_SECONDS = 3                          // sound before the detection that is checked for the wake word
+    private const val CHECK_TIMEOUT_MS = 3_000L                  // no verdict by then: take the wake word as real
     private const val MAX_FOLLOW_UPS = 3                         // questions in a row answered without the wake word
 
     sealed class Event {
@@ -61,10 +68,13 @@ object VoiceSatellite {
     }
 
     @Volatile var running = false; private set
-    @Volatile var phase = "off"; private set                     // off, connecting, idle, listening, thinking, speaking
+    @Volatile var phase = "off"; private set                     // off, connecting, idle, checking, listening, thinking, speaking
     @Volatile var lastError: String? = null; private set
     @Volatile var lastHeard: String? = null; private set
     @Volatile var lastReply: String? = null; private set
+    @Volatile var wakes = 0; private set                         // wake words acted on since the app started
+    @Volatile var falseWakes = 0; private set                    // and the ones the check threw out
+    @Volatile var lastFalseWake: String? = null; private set     // what was really said the last time
     @Volatile var onEvent: ((Event) -> Unit)? = null
 
     private var thread: Thread? = null
@@ -108,6 +118,9 @@ object VoiceSatellite {
         .put("level", if (running) level else 0)
         .put("lastHeard", lastHeard ?: "")
         .put("lastReply", lastReply ?: "")
+        .put("wakes", wakes)
+        .put("falseWakes", falseWakes)
+        .put("lastFalseWake", lastFalseWake ?: "")
         .put("error", lastError ?: "")
 
     // ---------------------------------------------------------------- the loop
@@ -150,10 +163,9 @@ object VoiceSatellite {
             val auth = JSONObject(ws.readText())
             if (auth.optString("type") != "auth_ok") throw IOException("Home Assistant rejected the token")
 
-            var id = 1
             var carry: Carry? = null
             while (!stop.get()) {
-                carry = runPipeline(ctx, cfg, ws, id++, carry)
+                carry = runPipeline(ctx, cfg, ws, carry)
             }
         } finally {
             socket = null
@@ -172,7 +184,7 @@ object VoiceSatellite {
      * and when it says to listen now, the run starts at speech-to-text instead of the wake word.
      * Returns what the next run should carry on with, or null to start afresh.
      */
-    private fun runPipeline(ctx: Context, cfg: Config, ws: Ws, id: Int, carry: Carry?): Carry? {
+    private fun runPipeline(ctx: Context, cfg: Config, ws: Ws, carry: Carry?): Carry? {
         val followUp = carry?.listenNow == true
         val input = JSONObject().put("sample_rate", SAMPLE_RATE)
         // Without "timeout" Home Assistant gives up on the wake word after 3 seconds of silence. The
@@ -180,12 +192,12 @@ object VoiceSatellite {
         // that is also how long a conversation is carried into the next request.
         if (!followUp) input.put("timeout", WAKE_TIMEOUT_S)
         val req = JSONObject()
-            .put("id", id).put("type", "assist_pipeline/run")
+            .put("type", "assist_pipeline/run")
             .put("start_stage", if (followUp) "stt" else "wake_word").put("end_stage", "tts")
             .put("input", input)
         if (cfg.voicePipeline.isNotEmpty()) req.put("pipeline", cfg.voicePipeline)
         if (carry != null) req.put("conversation_id", carry.conversationId)
-        ws.sendText(req.toString())
+        val id = ws.command(req)
 
         var handlerId = -1
         var recorder: AudioRecord? = null
@@ -195,10 +207,63 @@ object VoiceSatellite {
         var detected = false
         var conversationId: String? = null
         var asked = false                                        // the answer is a question: listen for the reply
+        var quiet = false                                        // nobody spoke
+        var ended = false                                        // Home Assistant is done with this run
         val startedAt = SystemClock.uptimeMillis()
+
+        // While a wake word is being checked, what the run reports is held back: it is shown when
+        // the wake word turns out real and forgotten when it doesn't.
+        val recent = if (!followUp && cfg.voiceWakeCheck) Recent(CHECK_SECONDS * SAMPLE_RATE * 2) else null
+        var check: WakeCheck? = null
+        val held = ArrayList<() -> Unit>()
+        fun tell(report: () -> Unit) { if (check != null) held.add(report) else report() }
+        fun awake() {
+            detected = true
+            wakes++
+            if (phase != "thinking") { phase = "listening"; chime(ctx) }     // else the request is already in
+            onEvent?.invoke(Event.WakeWord)
+        }
         try {
             while (!stop.get()) {
+                if (ended && check == null) {
+                    if (quiet) {
+                        // Nobody spoke after the wake word or after a question. The conversation
+                        // stays open for the next request; the wake word is needed again.
+                        Log.i(TAG, "voice: nothing heard")
+                        onEvent?.invoke(Event.Quiet)
+                        return carry?.let { Carry(it.conversationId, false, 0) }
+                    }
+                    if (detected) {
+                        ttsUrl?.takeIf { it.isNotEmpty() }?.let { speak(ctx, cfg, it) }
+                        val cid = conversationId ?: return null
+                        // A few questions in a row at most, so a television in the room
+                        // can't keep a conversation going by itself.
+                        val followUps = if (followUp) carry!!.followUps + 1 else 0
+                        val listen = asked && cfg.voiceFollowUp && followUps < MAX_FOLLOW_UPS
+                        return Carry(cid, listen, followUps)
+                    }
+                    // A run that dies within seconds means the wake-word service is down;
+                    // don't hammer Home Assistant with new runs.
+                    if (SystemClock.uptimeMillis() - startedAt < 5_000) Thread.sleep(3_000)
+                    return null
+                }
                 val msg = JSONObject(ws.readText())
+                check?.let { c ->
+                    val real = c.verdict(msg) ?: return@let
+                    c.close()
+                    check = null
+                    if (!real) {
+                        falseWakes++
+                        lastFalseWake = c.heard
+                        Log.i(TAG, "voice: not the wake word, heard \"${c.heard}\"")
+                        streaming.set(false)
+                        if (!ended) ws.command(JSONObject().put("type", "unsubscribe_events").put("subscription", id))
+                        return carry?.let { Carry(it.conversationId, false, 0) }
+                    }
+                    awake()
+                    held.forEach { it() }
+                    held.clear()
+                }
                 if (msg.optInt("id", -1) != id) continue
                 when (msg.optString("type")) {
                     "result" -> if (!msg.optBoolean("success")) {
@@ -215,7 +280,7 @@ object VoiceSatellite {
                                 recorder = openRecorder()
                                 streaming.set(true)
                                 val rec = recorder!!; val hid = handlerId
-                                audioThread = Thread({ pump(rec, ws, hid, streaming) }, "counter-mic").apply { start() }
+                                audioThread = Thread({ pump(rec, ws, hid, streaming, recent) }, "counter-mic").apply { start() }
                                 if (followUp) {                      // no wake word in this run: it listens from the start
                                     detected = true
                                     phase = "listening"
@@ -228,20 +293,25 @@ object VoiceSatellite {
                                 // (the add-on restarted, say); the run ends and the loop starts another.
                                 val out = data.optJSONObject("wake_word_output")
                                 if (out != null && out.has("wake_word_id")) {
-                                    detected = true
-                                    phase = "listening"
-                                    Log.i(TAG, "voice: wake word ${out.optString("wake_word_id")}")
-                                    chime(ctx)
-                                    onEvent?.invoke(Event.WakeWord)
+                                    val word = out.optString("wake_word_id")
+                                    Log.i(TAG, "voice: wake word $word")
+                                    // Not over a ringing timer: speech-to-text may only hear the
+                                    // alarm, and the wake word is what quiets it.
+                                    if (recent != null && WakeCheck.knows(word) && !Timers.ringing) {
+                                        phase = "checking"
+                                        check = WakeCheck(ws, cfg, word, recent.snapshot())
+                                    } else awake()
                                 }
                             }
                             "stt-end" -> {
                                 streaming.set(false)                 // Home Assistant has what it needs
                                 phase = "thinking"
                                 val text = data.optJSONObject("stt_output")?.optString("text") ?: ""
-                                lastHeard = text
-                                Log.i(TAG, "voice: heard \"$text\"")
-                                onEvent?.invoke(Event.Heard(text))
+                                tell {
+                                    lastHeard = text
+                                    Log.i(TAG, "voice: heard \"$text\"")
+                                    onEvent?.invoke(Event.Heard(text))
+                                }
                             }
                             "intent-end" -> {
                                 val out = data.optJSONObject("intent_output")
@@ -249,39 +319,28 @@ object VoiceSatellite {
                                 asked = out?.optBoolean("continue_conversation", false) ?: false
                                 val speech = out?.optJSONObject("response")
                                     ?.optJSONObject("speech")?.optJSONObject("plain")?.optString("speech") ?: ""
-                                lastReply = speech
-                                Log.i(TAG, "voice: reply \"$speech\"")
-                                onEvent?.invoke(Event.Reply(speech))
+                                tell {
+                                    lastReply = speech
+                                    Log.i(TAG, "voice: reply \"$speech\"")
+                                    onEvent?.invoke(Event.Reply(speech))
+                                }
                             }
                             "tts-end" -> ttsUrl = data.optJSONObject("tts_output")?.optString("url")
                             "error" -> {
                                 val code = data.optString("code")
                                 // The wake-word stage times out after a few minutes of silence by design.
                                 if (code == "wake-word-timeout") return null
-                                // Nobody spoke after the wake word or after a question. The conversation
-                                // stays open for the next request; the wake word is needed again.
                                 if (code == "stt-no-text-recognized") {
-                                    Log.i(TAG, "voice: nothing heard")
-                                    onEvent?.invoke(Event.Quiet)
-                                    return carry?.let { Carry(it.conversationId, false, 0) }
+                                    streaming.set(false)
+                                    quiet = true
+                                    ended = true
+                                    continue
                                 }
                                 throw IOException("$code: ${data.optString("message")}")
                             }
                             "run-end" -> {
                                 streaming.set(false)
-                                if (detected) {
-                                    ttsUrl?.takeIf { it.isNotEmpty() }?.let { speak(ctx, cfg, it) }
-                                    val cid = conversationId ?: return null
-                                    // A few questions in a row at most, so a television in the room
-                                    // can't keep a conversation going by itself.
-                                    val followUps = if (followUp) carry!!.followUps + 1 else 0
-                                    val listen = asked && cfg.voiceFollowUp && followUps < MAX_FOLLOW_UPS
-                                    return Carry(cid, listen, followUps)
-                                }
-                                // A run that dies within seconds means the wake-word service is down;
-                                // don't hammer Home Assistant with new runs.
-                                if (SystemClock.uptimeMillis() - startedAt < 5_000) Thread.sleep(3_000)
-                                return null
+                                ended = true
                             }
                         }
                     }
@@ -289,6 +348,7 @@ object VoiceSatellite {
             }
             return null
         } finally {
+            check?.close()
             streaming.set(false)
             audioThread?.join(1500)
             try { recorder?.stop() } catch (_: Exception) { }
@@ -310,8 +370,132 @@ object VoiceSatellite {
         return rec
     }
 
+    /** The last [size] bytes of microphone sound, for [WakeCheck]. */
+    private class Recent(private val size: Int) {
+        private val ring = ByteArray(size)
+        private var end = 0
+        private var filled = 0
+
+        @Synchronized fun add(b: ByteArray, off: Int, len: Int) {
+            for (i in off until off + len) { ring[end] = b[i]; end = (end + 1) % size }
+            filled = (filled + len).coerceAtMost(size)
+        }
+
+        @Synchronized fun snapshot(): ByteArray {
+            val out = ByteArray(filled)
+            val start = (end - filled + size) % size
+            for (i in out.indices) out[i] = ring[(start + i) % size]
+            return out
+        }
+    }
+
+    /**
+     * Second opinion on a wake word: a short speech-to-text run over the sound that set it off, next
+     * to the request's own run on the same websocket. When it can't tell (Home Assistant refuses,
+     * speech-to-text fails or takes too long) the wake word counts as real, so trouble here never
+     * makes the hub deaf.
+     */
+    private class WakeCheck(private val ws: Ws, cfg: Config, private val word: String, private val sound: ByteArray) {
+        var heard = ""; private set
+        @Volatile private var expired = false
+        private val id: Int
+        private val timer: Thread
+
+        init {
+            val req = JSONObject().put("type", "assist_pipeline/run").put("start_stage", "stt").put("end_stage", "stt")
+                .put("input", JSONObject().put("sample_rate", SAMPLE_RATE).put("no_vad", true))      // the clip ends by itself
+            if (cfg.voicePipeline.isNotEmpty()) req.put("pipeline", cfg.voicePipeline)
+            id = ws.command(req)
+            // The loop sits in readText(); cancelling the run makes Home Assistant answer, which wakes it.
+            timer = Thread({
+                try {
+                    Thread.sleep(CHECK_TIMEOUT_MS)
+                    expired = true
+                    ws.command(JSONObject().put("type", "unsubscribe_events").put("subscription", id))
+                } catch (_: Exception) { }
+            }, "counter-wake-check").apply { isDaemon = true; start() }
+        }
+
+        /** Looks at one message from Home Assistant: true or false once it is known, null until then. */
+        fun verdict(msg: JSONObject): Boolean? {
+            if (expired) { Log.w(TAG, "voice: wake word check took too long"); return true }
+            if (msg.optInt("id", -1) != id) return null
+            if (msg.optString("type") == "result") return if (msg.optBoolean("success")) null else true
+            val ev = msg.optJSONObject("event") ?: return null
+            val data = ev.optJSONObject("data") ?: JSONObject()
+            return when (ev.optString("type")) {
+                "run-start" -> {
+                    val hid = data.optJSONObject("runner_data")?.optInt("stt_binary_handler_id", -1) ?: -1
+                    if (hid < 0) true else { send(hid); null }
+                }
+                "stt-end" -> {
+                    heard = data.optJSONObject("stt_output")?.optString("text") ?: ""
+                    saidIn(heard, word)
+                }
+                "error" -> data.optString("code") != "stt-no-text-recognized"    // no words at all: a noise
+                "run-end" -> true
+                else -> null
+            }
+        }
+
+        fun close() = timer.interrupt()
+
+        /** The clip, a little silence so the last word is not cut off, and the empty frame that ends it. */
+        private fun send(handlerId: Int) {
+            val all = sound + ByteArray(SAMPLE_RATE * 2 * 3 / 10)
+            val buf = ByteArray(1 + CHUNK_SAMPLES * 2)
+            buf[0] = handlerId.toByte()
+            var at = 0
+            while (at < all.size) {
+                val n = minOf(CHUNK_SAMPLES * 2, all.size - at)
+                System.arraycopy(all, at, buf, 1, n)
+                ws.sendBinary(buf, 1 + n)
+                at += n
+            }
+            ws.sendBinary(buf, 1)
+        }
+
+        companion object {
+            /** Names speech-to-text knows how to spell. Others ("nabu", one of your own) can't be checked this way. */
+            private val NAMES = listOf("jarvis", "alexa")
+
+            private fun nameIn(word: String) = NAMES.firstOrNull { word.lowercase().contains(it) }
+
+            fun knows(word: String) = nameIn(word) != null
+
+            /** Whether [text] has the name in [word], allowing for near misses: "Jervis", "Charvis", "jar vis". */
+            fun saidIn(text: String, word: String): Boolean {
+                val name = nameIn(word) ?: return true
+                val words = text.lowercase().replace("'", "").replace("\u2019", "")
+                    .split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+                // Two words run together have to come closer: "car is" is no Jarvis.
+                return words.any {
+                    it.contains(name) || (it.length >= name.length - 1 && distance(it, name) <= 2) ||
+                        (name == "jarvis" && it == "travis")
+                } || words.zipWithNext { a, b -> a + b }.any { distance(it, name) <= 1 }
+            }
+
+            /** Edits (a letter added, dropped or changed) between two words. */
+            private fun distance(a: String, b: String): Int {
+                var row = IntArray(b.length + 1) { it }
+                for (i in 1..a.length) {
+                    val next = IntArray(b.length + 1)
+                    next[0] = i
+                    for (j in 1..b.length) {
+                        next[j] = minOf(row[j] + 1, next[j - 1] + 1, row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+                    }
+                    row = next
+                }
+                return row[b.length]
+            }
+        }
+    }
+
+    /** For tests: whether the check would take [text] for the wake word. */
+    internal fun isWakeWord(text: String, word: String) = WakeCheck.saidIn(text, word)
+
     /** Reads PCM from the microphone and sends it as binary frames: one handler-id byte, then samples. */
-    private fun pump(rec: AudioRecord, ws: Ws, handlerId: Int, streaming: AtomicBoolean) {
+    private fun pump(rec: AudioRecord, ws: Ws, handlerId: Int, streaming: AtomicBoolean, recent: Recent?) {
         val buf = ByteArray(1 + CHUNK_SAMPLES * 2)
         buf[0] = handlerId.toByte()
         try {
@@ -319,6 +503,7 @@ object VoiceSatellite {
                 val n = rec.read(buf, 1, CHUNK_SAMPLES * 2)
                 if (n <= 0) { Thread.sleep(20); continue }
                 measure(buf, 1, n)
+                recent?.add(buf, 1, n)
                 ws.sendBinary(buf, 1 + n)
             }
         } catch (e: Exception) {
@@ -394,6 +579,15 @@ object VoiceSatellite {
     /** Just enough of RFC 6455 for Home Assistant: text and binary frames, ping/pong, close. */
     class Ws private constructor(val socket: Socket, private val input: DataInputStream, private val output: OutputStream) {
         private val rnd = SecureRandom()
+        private var lastId = 0
+
+        /** Sends a command under the next id, which Home Assistant wants ever higher, and returns that id. */
+        @Synchronized
+        fun command(o: JSONObject): Int {
+            val id = ++lastId
+            sendText(o.put("id", id).toString())
+            return id
+        }
 
         fun sendText(s: String) = send(0x1, s.toByteArray(Charsets.UTF_8), s.length.let { s.toByteArray(Charsets.UTF_8).size })
         fun sendBinary(b: ByteArray, len: Int) = send(0x2, b, len)
