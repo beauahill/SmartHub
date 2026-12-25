@@ -681,7 +681,8 @@ Assistant theme, so it is the same whichever theme the tablet's user has. A colu
 72 px rows; more than that runs off the screen. The scripts in
 [`homeassistant/scripts/`](homeassistant/scripts) talk to Home Assistant with a long-lived access
 token, read from `HA_TOKEN` or from `ha_token:` in the git-ignored `android/keystore/ha-secrets.yaml`
-(`pip install websockets pyyaml pillow` first):
+(`pip install websockets pyyaml pillow` first, or on Ubuntu
+`sudo apt install python3-websockets python3-yaml python3-pil`):
 
 ```
 python3 homeassistant/scripts/push_dashboard.py     # save counter.yaml as dashboard-counter, reload the tablet
@@ -1168,8 +1169,10 @@ The dock can sit on the right, left or bottom.
 
 ## Building the app
 
-You need JDK 17+ and the Android SDK with platform 34. Point `android/local.properties` at the SDK
-with `sdk.dir=/path/to/Android/sdk`, then:
+You need JDK 17 or 21 (not newer: Gradle 8.7 stops with just the version number, such as "25.0.5.1",
+as its error) and the Android SDK with platform 34. If `java -version` says anything else, install
+`openjdk-21-jdk` and run `export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64` before the build.
+Point `android/local.properties` at the SDK with `sdk.dir=/path/to/Android/sdk`, then:
 
 ```
 cd android
