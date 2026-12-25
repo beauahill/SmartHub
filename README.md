@@ -681,7 +681,8 @@ Assistant theme, so it is the same whichever theme the tablet's user has. A colu
 72 px rows; more than that runs off the screen. The scripts in
 [`homeassistant/scripts/`](homeassistant/scripts) talk to Home Assistant with a long-lived access
 token, read from `HA_TOKEN` or from `ha_token:` in the git-ignored `android/keystore/ha-secrets.yaml`
-(`pip install websockets pyyaml pillow` first):
+(`pip install websockets pyyaml pillow` first, or on Ubuntu
+`sudo apt install python3-websockets python3-yaml python3-pil`):
 
 ```
 python3 homeassistant/scripts/push_dashboard.py     # save counter.yaml as dashboard-counter, reload the tablet
@@ -799,7 +800,24 @@ install:
 
 A trained model is tuned on synthetic voices, so try it from across the kitchen with music on. If
 it misses you or fires on the TV, adjust the notebook's settings (section 3) and train again, or
-change the add-on's `threshold` and `trigger_level`. `--wake-word hey_jarvis` goes back.
+change `--threshold` and `--trigger-level` (see "False wake-ups"). `--wake-word hey_jarvis` goes back.
+
+**False wake-ups.** The wake word model sometimes takes a television or a conversation for "Hey
+Jarvis". Since Counter Home 1.11.1 a detection is checked before the hub reacts: the last three
+seconds of sound go through the pipeline's speech-to-text, and unless "Jarvis" (or something close,
+like "Jervis") is among the words, nothing happens: no chime, no page, no answer. The request is
+recorded during the check, so you can keep talking without waiting for the chime, which comes a
+moment later than before. "Okay Jarvis" passes the check too, though the model is trained on "Hey
+Jarvis" and hears that best. If the check fails or takes over three seconds the wake word counts as
+real, and it is skipped while a kitchen timer rings. It works for "Jarvis" and "Alexa";
+speech-to-text can't spell the other wake words reliably, so those go unchecked. Turn it off in
+Counter Home settings or with `{"voiceWakeCheck": false}`.
+
+`setup_voice.py` also makes openWakeWord itself stricter, from its stock threshold 0.5 and trigger
+level 1 to 0.6 and 2; values you set yourself are kept. `GET /status` counts `wakes` and
+`falseWakes` under `voice`, with the words behind the last false one in `lastFalseWake`. If
+`falseWakes` climbs quickly, go higher with `--threshold 0.7 --trigger-level 3`; if the hub misses
+you, go lower.
 
 **Follow-ups.** Since Counter Home 1.10.0 a request is part of a conversation. When the answer is a
 question ("Which lights, the kitchen or the porch?"), the hub chimes and listens for the reply
@@ -1057,7 +1075,7 @@ Every call needs `Authorization: Bearer <token>` or `?token=<token>`. Port 2323.
 | `POST /camera/off` | Camera off |
 | `GET /camera.jpg` | Latest frame as JPEG. 503 while the camera is off |
 | `GET /camera.mjpeg` | MJPEG stream, up to 3 at once. It ends when the camera turns off |
-| `GET /config`, `POST /config` | Read or change settings as JSON: haUrl, haCertName, tiles, dockSide, kioskLock, maxVolume, edgeVolume, cameraFacing, cameraWidth, cameraFps, cameraQuality, cameraRotation, pauseMediaOnHome, keepPlayingApps, keepAliveApps, pin, port, voiceEnabled, voiceFollowUp, conversationScreen, timerVolume, voicePipeline, haToken (write-only), ambientIntervalMin, wallpaperUrls |
+| `GET /config`, `POST /config` | Read or change settings as JSON: haUrl, haCertName, tiles, dockSide, kioskLock, maxVolume, edgeVolume, cameraFacing, cameraWidth, cameraFps, cameraQuality, cameraRotation, pauseMediaOnHome, keepPlayingApps, keepAliveApps, pin, port, voiceEnabled, voiceWakeCheck, voiceFollowUp, conversationScreen, timerVolume, voicePipeline, haToken (write-only), ambientIntervalMin, wallpaperUrls |
 
 `volume` and `maxVolume` are percentages of the tablet's media volume range.
 
@@ -1151,8 +1169,10 @@ The dock can sit on the right, left or bottom.
 
 ## Building the app
 
-You need JDK 17+ and the Android SDK with platform 34. Point `android/local.properties` at the SDK
-with `sdk.dir=/path/to/Android/sdk`, then:
+You need JDK 17 or 21 (not newer: Gradle 8.7 stops with just the version number, such as "25.0.5.1",
+as its error) and the Android SDK with platform 34. If `java -version` says anything else, install
+`openjdk-21-jdk` and run `export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64` before the build.
+Point `android/local.properties` at the SDK with `sdk.dir=/path/to/Android/sdk`, then:
 
 ```
 cd android

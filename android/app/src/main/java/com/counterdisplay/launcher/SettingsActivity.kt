@@ -76,6 +76,12 @@ class SettingsActivity : Activity() {
             setTextColor(Color.WHITE)
         }
         col.addView(voice)
+        val wakeCheck = CheckBox(this).apply {
+            text = "Check the wake word before listening, so the TV or a chat doesn't set it off (the chime comes a moment later)"
+            isChecked = cfg.voiceWakeCheck
+            setTextColor(Color.WHITE)
+        }
+        col.addView(wakeCheck)
         val followUp = CheckBox(this).apply {
             text = "When the voice answer is a question, listen for the reply without the wake word"
             isChecked = cfg.voiceFollowUp
@@ -124,6 +130,7 @@ class SettingsActivity : Activity() {
                     CameraStreamer.stop()             // Home Assistant turns it back on with the new camera
                 }
                 cfg.voiceEnabled = voice.isChecked
+                cfg.voiceWakeCheck = wakeCheck.isChecked
                 cfg.voiceFollowUp = followUp.isChecked
                 cfg.conversationScreen = conversation.isChecked
                 cfg.timerVolume = timerVol.text.toString().toIntOrNull() ?: 50

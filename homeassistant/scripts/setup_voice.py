@@ -43,6 +43,7 @@ import ha_api  # noqa: E402
 from push_dashboard import ws_call  # noqa: E402
 
 ADDON = "core_openwakeword"
+THRESHOLD, TRIGGER_LEVEL = 0.6, 2        # stricter than the add-on's 0.5 and 1, which fire on televisions
 
 ALIASES = {
     "cover.gate_switch_gate": ["gate", "the gate", "driveway gate"],
@@ -265,7 +266,30 @@ def wake_word_entity() -> str | None:
     return None
 
 
-def step_addon() -> None:
+def step_sensitivity(threshold: float | None, trigger_level: int | None) -> None:
+    """How sure the add-on must be of a wake word, and for how many 80 ms steps in a row or nearly so.
+
+    Its own defaults (0.5, once) fire on televisions. A value somebody chose by hand is kept unless
+    the command line asks for another.
+    """
+    info = supervisor(f"/addons/{ADDON}/info")
+    options = dict(info.get("options") or {})
+    for name, asked, stock, ours in (("threshold", threshold, 0.5, THRESHOLD),
+                                     ("trigger_level", trigger_level, 1, TRIGGER_LEVEL)):
+        if name not in options:
+            print(f"  this version of the add-on has no {name} option; left alone")
+        elif asked is not None or options[name] == stock:
+            options[name] = asked if asked is not None else ours
+    if options == (info.get("options") or {}):
+        print(f"  sensitivity unchanged: {options}")
+        return
+    supervisor(f"/addons/{ADDON}/options", "post", {"options": options})
+    supervisor(f"/addons/{ADDON}/restart", "post", timeout=300)
+    print(f"  sensitivity set: threshold {options.get('threshold')}, trigger level {options.get('trigger_level')}")
+    time.sleep(5)
+
+
+def step_addon(threshold: float | None = None, trigger_level: int | None = None) -> None:
     comps = ha_api.get("/api/config")["components"]
     if "hassio" not in comps:
         print("  no Supervisor: install openWakeWord (or any Wyoming wake word service) by hand")
@@ -281,6 +305,7 @@ def step_addon() -> None:
         supervisor(f"/addons/{ADDON}/options", "post", {"boot": "auto", "watchdog": True})
         supervisor(f"/addons/{ADDON}/start", "post", timeout=300)
         time.sleep(5)
+    step_sensitivity(threshold, trigger_level)
 
     entries = ha_api.get("/api/config/config_entries/entry?domain=wyoming")
     if any("openwakeword" in e["title"].lower() for e in entries):
@@ -407,10 +432,14 @@ def main() -> None:
     ap.add_argument("--wake-word", default="hey_jarvis",
                     help="hey_jarvis (the default), okay_nabu, alexa, hey_mycroft or hey_rhasspy, or a model of your own "
                          "in /share/openwakeword, by phrase or file name (\"okay counter\")")
+    ap.add_argument("--threshold", type=float,
+                    help=f"how sure openWakeWord must be, 0 to 1; higher fires less ({THRESHOLD} unless you changed it)")
+    ap.add_argument("--trigger-level", type=int,
+                    help=f"how many times in a row it must be that sure ({TRIGGER_LEVEL} unless you changed it)")
     ap.add_argument("--conversation-agent", metavar="ENTITY",
                     help="conversation.* entity to answer with, e.g. conversation.claude_conversation (Anthropic integration)")
     args = ap.parse_args()
-    print("Wake word service"); step_addon()
+    print("Wake word service"); step_addon(args.threshold, args.trigger_level)
     print("Assist pipeline"); step_pipeline(args.wake_word)
     if args.conversation_agent:
         print("Conversation agent"); step_agent(args.conversation_agent)

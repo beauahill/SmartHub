@@ -164,6 +164,14 @@ class Config(context: Context) {
         set(v) = prefs.edit().putBoolean(KEY_VOICE_FOLLOW_UP, v).apply()
 
     /**
+     * Check a wake word with speech-to-text before listening, so a television or a chat that sounds
+     * like it doesn't start the hub. See [VoiceSatellite].
+     */
+    var voiceWakeCheck: Boolean
+        get() = prefs.getBoolean(KEY_VOICE_WAKE_CHECK, true)
+        set(v) = prefs.edit().putBoolean(KEY_VOICE_WAKE_CHECK, v).apply()
+
+    /**
      * Voice requests open the conversation page over the dashboard. Off, they show as a caption at
      * the bottom of the screen. See [ConversationView].
      */
@@ -241,6 +249,7 @@ class Config(context: Context) {
         put("tiles", JSONArray(tilesJson))
         put("voiceEnabled", voiceEnabled)
         put("voiceFollowUp", voiceFollowUp)
+        put("voiceWakeCheck", voiceWakeCheck)
         put("conversationScreen", conversationScreen)
         put("timerVolume", timerVolume)
         put("voicePipeline", voicePipeline)
@@ -278,6 +287,7 @@ class Config(context: Context) {
         if (o.has("pin")) pin = o.getString("pin")
         if (o.has("voiceEnabled")) voiceEnabled = o.getBoolean("voiceEnabled")
         if (o.has("voiceFollowUp")) voiceFollowUp = o.getBoolean("voiceFollowUp")
+        if (o.has("voiceWakeCheck")) voiceWakeCheck = o.getBoolean("voiceWakeCheck")
         if (o.has("conversationScreen")) conversationScreen = o.getBoolean("conversationScreen")
         if (o.has("timerVolume")) timerVolume = o.getInt("timerVolume")
         if (o.has("voicePipeline")) voicePipeline = o.getString("voicePipeline")
@@ -325,6 +335,7 @@ class Config(context: Context) {
         private const val KEY_CAM_ROTATION = "camera_rotation"
         private const val KEY_VOICE = "voice_enabled"
         private const val KEY_VOICE_FOLLOW_UP = "voice_follow_up"
+        private const val KEY_VOICE_WAKE_CHECK = "voice_wake_check"
         private const val KEY_CONVERSATION = "conversation_screen"
         private const val KEY_TIMER_VOLUME = "timer_volume"
         private const val KEY_HA_TOKEN = "ha_token"

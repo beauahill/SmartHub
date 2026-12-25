@@ -27,7 +27,9 @@ import ha_api  # noqa: E402
 try:
     import websockets
 except ImportError:
-    sys.exit("pip install websockets")
+    sys.exit("The Python package websockets is missing, so nothing was done. Install it and run this again:\n"
+             "  sudo apt install python3-websockets    (Ubuntu, Debian)\n"
+             "  pip install websockets                 (elsewhere)")
 
 DASHBOARD = ha_api.REPO / "homeassistant" / "dashboards" / "counter.yaml"
 
